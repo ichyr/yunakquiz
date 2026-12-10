@@ -4,10 +4,12 @@ import * as schema from './schema.ts';
 
 export function createDb(
   connectionString: string,
-  { onError }: { onError?: (error: Error) => void } = {},
+  { onError, poolSize }: { onError?: (error: Error) => void; poolSize?: number | undefined } = {},
 ) {
   const pool = new pg.Pool({
     connectionString,
+    // Unset keeps the pg default of 10; Lambda passes 1 or 2.
+    ...(poolSize === undefined ? {} : { max: poolSize }),
     connectionTimeoutMillis: 5_000,
     statement_timeout: 10_000,
   });

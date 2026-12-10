@@ -2,6 +2,7 @@ import { SESClient } from '@aws-sdk/client-ses';
 import closeWithGrace from 'close-with-grace';
 import { buildApp } from './app.ts';
 import { createDb } from './db/client.ts';
+import { assertSecureDatabaseUrl } from './db/url.ts';
 import { createSesMailer } from './mailer.ts';
 import { parsePeppers } from './passwords.ts';
 import { parseRegistrationMode } from './registration-mode.ts';
@@ -11,7 +12,16 @@ import { isLocalEnvironment, optionalEnv, requireEnv } from './env.ts';
 const passwordPeppers = requireEnv('PASSWORD_PEPPERS');
 parsePeppers(passwordPeppers);
 
-const { db, close } = createDb(requireEnv('DATABASE_URL'), {
+const databaseUrl = requireEnv('DATABASE_URL');
+assertSecureDatabaseUrl(databaseUrl);
+// DB_POOL_SIZE: connections per instance. Unset keeps the default of 10; Lambda sets 1 or 2.
+const poolSizeEnv = optionalEnv('DB_POOL_SIZE', '');
+const poolSize = poolSizeEnv === '' ? undefined : Number(poolSizeEnv);
+if (poolSize !== undefined && (!Number.isInteger(poolSize) || poolSize < 1)) {
+  throw new Error('DB_POOL_SIZE must be a positive integer');
+}
+const { db, close } = createDb(databaseUrl, {
+  poolSize,
   onError: (error) => app.log.error(error, 'Idle database client error'),
 });
 // TRUST_PROXY: number of proxy hops in front of the API (e.g. 1 behind one load balancer).
