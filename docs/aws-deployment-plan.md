@@ -52,6 +52,6 @@ Deploy the web app, API and database to AWS at the lowest possible monthly cost,
 
 - **Ticket list (Q23):** the proposed order is `lambda.ts` and bundle step, OpenTofu bootstrap with the state bucket, CloudFront with S3 and `/api` routing, Lambda plus Neon plus SSM in OpenTofu, GitHub Actions with OIDC for migrate and deploy, budget alarm and log retention, weekly backup. Not yet approved; no issues created.
 - Outcome of the Lambda concurrency increase request (applied quota is 10 today).
-- **Data governance:** [data-governance.md](data-governance.md) is a stub. It lists the decisions needed before real scouts register: controller and applicable law, whether Neon's DPA covers the Free plan, parental consent for minors, the privacy notice, and breach and request procedures.
+- **Data governance:** [data-governance.md](data-governance.md) is a stub. It lists the decisions needed before real scouts register: controller and applicable law, whether Neon's DPA covers the Free plan, children aged 6 and up (parental consent, the parent-owned Account design, whether children may author), a DPIA, the privacy notice, and breach and request procedures.
 - Choosing and buying the domain, which SES production access needs before registration opens.
 - UNVERIFIED items in the research note, mainly: Lambda cold-start numbers, function-URL pricing, whether CloudFront flat-rate plans work on the Free plan, Neon role limits, SES sandbox rules for new accounts.
