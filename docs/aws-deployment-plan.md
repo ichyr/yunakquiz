@@ -31,6 +31,8 @@ Deploy the web app, API and database to AWS at the lowest possible monthly cost,
 | 17  | Neon branches are not a pipeline step. A manual branch before a risky migration is optional.                                                                                                                              | migrations-deploy-spec.md      |
 | 18  | Eight CloudWatch alarms and one dashboard are the MVP monitoring set, with thresholds to tune after real traffic. Throttles is the first alarm.                                                                           | ADR 0011                       |
 | 19  | The account's Lambda concurrency quota is 10 (AWS default 1,000). Request an increase before launch; do not plan on reserved concurrency.                                                                                 | ADR 0011                       |
+| 20  | Request SES production access before real scouts register. That makes a domain a launch requirement for registration; the web app can run on the default address for early testing.                                       | ADR 0011                       |
+| 21  | The API Lambda starts at 1024 MB of memory for argon2 login hashing, then is tuned down after measuring.                                                                                                                  | ADR 0011                       |
 
 ## NGO credits
 
@@ -50,6 +52,6 @@ The AWS Nonprofit Credit Program exists, but every eligibility page found was US
 
 - **Ticket list (Q23):** the proposed order is `lambda.ts` and bundle step, OpenTofu bootstrap with the state bucket, CloudFront with S3 and `/api` routing, Lambda plus Neon plus SSM in OpenTofu, GitHub Actions with OIDC for migrate and deploy, budget alarm and log retention, weekly backup. Not yet approved; no issues created.
 - Outcome of the Lambda concurrency increase request (applied quota is 10 today).
-- SES production access before registration opens, which needs a domain (not yet agreed), and whether the API Lambda starts at 1024 MB (proposed, not yet agreed).
+- Choosing and buying the domain, which SES production access needs before registration opens.
 - NGO credit eligibility, and who will own the account if credits come through.
 - UNVERIFIED items in the two research notes, mainly: Lambda cold-start numbers, function-URL pricing, whether CloudFront flat-rate plans work on the Free plan, Neon Free restore window and role limits, SES sandbox rules for new accounts.
