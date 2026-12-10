@@ -9,10 +9,10 @@ The API needs secrets: the database URL, the password peppers (`PASSWORD_PEPPERS
 **We plan to migrate to Secrets Manager later.** Move when any of these arrives:
 
 - We move the database to RDS or Aurora and want managed credential rotation.
-- A compliance or NGO requirement asks for rotation or an audit trail beyond what Parameter Store gives.
+- A compliance requirement asks for rotation or an audit trail beyond what Parameter Store gives.
 - A secret needs to be shared across regions or accounts.
 - A secret grows past the 4 KB standard-tier limit.
-- Credits or a budget make the per-secret fee irrelevant.
+- A larger budget makes the per-secret fee irrelevant.
 
 ## Keep the migration cheap
 

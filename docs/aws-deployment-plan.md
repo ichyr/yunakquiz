@@ -2,18 +2,18 @@
 
 Status: for review. This lists every decision made in the planning session of 2026-12-10, where it is recorded, and what is still open. Nothing here is built yet.
 
-Inputs: [aws-deployment-research.md](aws-deployment-research.md), [aws-ngo-credits-research.md](aws-ngo-credits-research.md). Decisions with long-term cost are ADRs: [0011](adr/0011-api-runs-on-lambda.md), [0012](adr/0012-secrets-in-ssm-parameter-store.md), [0013](adr/0013-infrastructure-as-code-with-opentofu.md), [0014](adr/0014-database-is-neon-free-for-the-mvp.md). The migration pipeline is in [migrations-deploy-spec.md](migrations-deploy-spec.md).
+Inputs: [aws-deployment-research.md](aws-deployment-research.md). Decisions with long-term cost are ADRs: [0011](adr/0011-api-runs-on-lambda.md), [0012](adr/0012-secrets-in-ssm-parameter-store.md), [0013](adr/0013-infrastructure-as-code-with-opentofu.md), [0014](adr/0014-database-is-neon-free-for-the-mvp.md). The migration pipeline is in [migrations-deploy-spec.md](migrations-deploy-spec.md).
 
 ## Goal
 
-Deploy the web app, API and database to AWS at the lowest possible monthly cost, for a scouting NGO in Ukraine. Media in Questions and Answers (images, audio) comes later, probably through S3, but is not built now.
+Deploy the web app, API and database to AWS at the lowest possible monthly cost, for a scouting organisation in Ukraine. Media in Questions and Answers (images, audio) comes later, probably through S3, but is not built now.
 
 ## Decisions
 
 | #   | Decision                                                                                                                                                                                                                       | Recorded in                    |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
-| 1   | The AWS account is owned by the owner personally for now, on the Paid plan, with a dedicated email alias as root email and MFA on root. It may move to the NGO later.                                                          | this file                      |
-| 2   | Accept Lambda cold starts and a free-tier database with limited backups for about $0 to $1 a month. Move to RDS only if usage or credits justify about $14 a month.                                                            | ADR 0011, ADR 0014             |
+| 1   | The AWS account is owned by the owner personally for now, on the Paid plan, with a dedicated email alias as root email and MFA on root. It may move to an organisation account later.                                          | this file                      |
+| 2   | Accept Lambda cold starts and a free-tier database with limited backups for about $0 to $1 a month. Move to RDS only if usage justifies about $14 a month.                                                                     | ADR 0011, ADR 0014             |
 | 3   | The database is Neon Free in `aws-eu-central-1`, managed through the official Neon OpenTofu provider.                                                                                                                          | ADR 0014, ADR 0013             |
 | 4   | OpenTofu for infrastructure as code, in `infra/`, state in S3 with `use_lockfile`.                                                                                                                                             | ADR 0013                       |
 | 5   | Region `eu-central-1` (Frankfurt), kept together with Neon's Frankfurt region. The owner asked about Stockholm (`eu-north-1`) and chose Frankfurt; Neon is available in Frankfurt, and Stockholm prices were not checked.      | this file                      |
@@ -35,10 +35,6 @@ Deploy the web app, API and database to AWS at the lowest possible monthly cost,
 | 21  | The API Lambda starts at 1024 MB of memory for argon2 login hashing, then is tuned down after measuring.                                                                                                                       | ADR 0011                       |
 | 22  | The login route writes one EMF log line per request, giving custom metrics `LoginCount` and `LoginDurationMs` plus a `requestId` property. No instance dimension. We compare them with `Throttles` and `ConcurrentExecutions`. | ADR 0011                       |
 
-## NGO credits
-
-The AWS Nonprofit Credit Program exists, but every eligibility page found was US-only, and no Ukrainian validation partner was found. Credits are a bonus, not part of the cost plan. Next step: ask `AWS-Nonprofit-Programs@amazon.com` whether a Ukrainian NGO (ГО) qualifies. Details and unverified items are in [aws-ngo-credits-research.md](aws-ngo-credits-research.md).
-
 ## Repo consequences
 
 - `apps/api/src/lambda.ts` wraps `buildApp()` with `@fastify/aws-lambda`. `server.ts` stays for local development.
@@ -55,5 +51,4 @@ The AWS Nonprofit Credit Program exists, but every eligibility page found was US
 - **Ticket list (Q23):** the proposed order is `lambda.ts` and bundle step, OpenTofu bootstrap with the state bucket, CloudFront with S3 and `/api` routing, Lambda plus Neon plus SSM in OpenTofu, GitHub Actions with OIDC for migrate and deploy, budget alarm and log retention, weekly backup. Not yet approved; no issues created.
 - Outcome of the Lambda concurrency increase request (applied quota is 10 today).
 - Choosing and buying the domain, which SES production access needs before registration opens.
-- NGO credit eligibility, and who will own the account if credits come through.
-- UNVERIFIED items in the two research notes, mainly: Lambda cold-start numbers, function-URL pricing, whether CloudFront flat-rate plans work on the Free plan, Neon Free restore window and role limits, SES sandbox rules for new accounts.
+- UNVERIFIED items in the research note, mainly: Lambda cold-start numbers, function-URL pricing, whether CloudFront flat-rate plans work on the Free plan, Neon Free restore window and role limits, SES sandbox rules for new accounts.

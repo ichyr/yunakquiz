@@ -18,4 +18,4 @@ The whole MVP should cost about $0 to $1 a month. The cheapest Postgres on AWS i
 
 ## Revisit when
 
-NGO credits arrive, the 1 GB storage or the compute allowance is near its limit, the data becomes sensitive enough to need it inside our AWS account, or cold starts hurt users.
+extra funding arrives, the 1 GB storage or the compute allowance is near its limit, the data becomes sensitive enough to need it inside our AWS account, or cold starts hurt users.

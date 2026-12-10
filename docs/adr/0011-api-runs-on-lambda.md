@@ -115,6 +115,6 @@ Costs are monthly at tiny traffic, from the research note. Items marked "not re-
 - Cold starts hurt real users, or traffic is steady enough that an always-on box is cheaper than per-request pricing.
 - We need long-lived connections (WebSockets) or request bodies over 6 MB through the API.
 - In-memory state becomes a problem and moving it to Postgres is not enough.
-- NGO credits arrive and an always-on setup (RDS plus a container) becomes affordable.
+- Extra funding arrives and an always-on setup (RDS plus a container) becomes affordable.
 
 The move is cheap because `buildApp()` is host-agnostic. Wrapping it in a container or a plain `listen` call is already how `server.ts` works.
