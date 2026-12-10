@@ -1,0 +1,50 @@
+# AWS deployment plan: decisions from the grilling session
+
+Status: for review. This lists every decision made in the planning session of 2026-12-10, where it is recorded, and what is still open. Nothing here is built yet.
+
+Inputs: [aws-deployment-research.md](aws-deployment-research.md), [aws-ngo-credits-research.md](aws-ngo-credits-research.md). Decisions with long-term cost are ADRs: [0011](adr/0011-api-runs-on-lambda.md), [0012](adr/0012-secrets-in-ssm-parameter-store.md), [0013](adr/0013-infrastructure-as-code-with-opentofu.md), [0014](adr/0014-database-is-neon-free-for-the-mvp.md). The migration pipeline is in [migrations-deploy-spec.md](migrations-deploy-spec.md).
+
+## Goal
+
+Deploy the web app, API and database to AWS at the lowest possible monthly cost, for a scouting NGO in Ukraine. Media in Questions and Answers (images, audio) comes later, probably through S3, but is not built now.
+
+## Decisions
+
+| #   | Decision                                                                                                                                                                                                                  | Recorded in                    |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| 1   | The AWS account is owned by the owner personally for now, on the Paid plan, with a dedicated email alias as root email and MFA on root. It may move to the NGO later.                                                     | this file                      |
+| 2   | Accept Lambda cold starts and a free-tier database with limited backups for about $0 to $1 a month. Move to RDS only if usage or credits justify about $14 a month.                                                       | ADR 0011, ADR 0014             |
+| 3   | The database is Neon Free in `aws-eu-central-1`, managed through the official Neon OpenTofu provider.                                                                                                                     | ADR 0014, ADR 0013             |
+| 4   | OpenTofu for infrastructure as code, in `infra/`, state in S3 with `use_lockfile`.                                                                                                                                        | ADR 0013                       |
+| 5   | Region `eu-central-1` (Frankfurt), kept together with Neon's Frankfurt region. The owner asked about Stockholm (`eu-north-1`) and chose Frankfurt; Neon is available in Frankfurt, and Stockholm prices were not checked. | this file                      |
+| 6   | Start with no custom domain. One CloudFront distribution serves the web app and `/api/*`. The web app calls the API by relative path `/api/...`, with no API base URL in the build.                                       | ADR 0011, this file            |
+| 7   | One deployed environment (production). Local Docker Postgres and per-ticket test databases cover development.                                                                                                             | ADR 0013                       |
+| 8   | The API is one Lambda function behind a function URL, reached only through CloudFront.                                                                                                                                    | ADR 0011                       |
+| 9   | Secrets are SSM Parameter Store SecureStrings, read by OpenTofu at deploy and injected as environment variables. Planned move to Secrets Manager later.                                                                   | ADR 0012                       |
+| 10  | Migrations run as a separate CI step before each deploy, against Neon's direct connection. CI serialises deploys with a `concurrency` group. The advisory lock is later hardening.                                        | migrations-deploy-spec.md      |
+| 11  | The first `tofu apply` runs from a laptop with a personal admin login. Then GitHub Actions deploys through an OIDC role.                                                                                                  | ADR 0013                       |
+| 12  | OpenTofu creates an AWS Budget that emails alerts at $5 and $10 a month. Alerts lag and cannot stop spending.                                                                                                             | this file, diagram in ADR 0011 |
+| 13  | Mail goes through SES with one verified sender address (a Gmail address the owner will provide). Before real scouts register, add a domain and request production access.                                                 | this file                      |
+| 14  | A weekly `pg_dump` runs from GitHub Actions to a private S3 bucket, keeping the last 8.                                                                                                                                   | ADR 0014                       |
+| 15  | CloudWatch log retention is 30 days.                                                                                                                                                                                      | ADR 0011 diagram               |
+| 16  | The first-time bootstrap (account, root MFA, admin login, state bucket) is guided by a script made with the `wizard` skill.                                                                                               | this file                      |
+| 17  | Neon branches are not a pipeline step. A manual branch before a risky migration is optional.                                                                                                                              | migrations-deploy-spec.md      |
+
+## NGO credits
+
+The AWS Nonprofit Credit Program exists, but every eligibility page found was US-only, and no Ukrainian validation partner was found. Credits are a bonus, not part of the cost plan. Next step: ask `AWS-Nonprofit-Programs@amazon.com` whether a Ukrainian NGO (ГО) qualifies. Details and unverified items are in [aws-ngo-credits-research.md](aws-ngo-credits-research.md).
+
+## Repo consequences
+
+- `apps/api/src/lambda.ts` wraps `buildApp()` with `@fastify/aws-lambda`. `server.ts` stays for local development.
+- A bundle step produces the Lambda zip, including `@yunakquiz/core` and the Linux arm64 build of `@node-rs/argon2`.
+- `TRUST_PROXY` must match the real hop count behind CloudFront.
+- A second small Lambda on an EventBridge schedule runs `db:cleanup-unverified`.
+- `createDb` sets a 10 second `statement_timeout`; migrations need their own connection without it.
+- The in-memory rate limits are per Lambda instance. Accepted for now.
+
+## Open
+
+- **Ticket list (Q23):** the proposed order is `lambda.ts` and bundle step, OpenTofu bootstrap with the state bucket, CloudFront with S3 and `/api` routing, Lambda plus Neon plus SSM in OpenTofu, GitHub Actions with OIDC for migrate and deploy, budget alarm and log retention, weekly backup. Not yet approved; no issues created.
+- NGO credit eligibility, and who will own the account if credits come through.
+- UNVERIFIED items in the two research notes, mainly: Lambda cold-start numbers, function-URL pricing, whether CloudFront flat-rate plans work on the Free plan, Neon Free restore window and role limits, SES sandbox rules for new accounts.
