@@ -29,6 +29,8 @@ Deploy the web app, API and database to AWS at the lowest possible monthly cost,
 | 15  | CloudWatch log retention is 30 days.                                                                                                                                                                                      | ADR 0011 diagram               |
 | 16  | The first-time bootstrap (account, root MFA, admin login, state bucket) is guided by a script made with the `wizard` skill.                                                                                               | this file                      |
 | 17  | Neon branches are not a pipeline step. A manual branch before a risky migration is optional.                                                                                                                              | migrations-deploy-spec.md      |
+| 18  | Eight CloudWatch alarms and one dashboard are the MVP monitoring set, with thresholds to tune after real traffic. Throttles is the first alarm.                                                                           | ADR 0011                       |
+| 19  | The account's Lambda concurrency quota is 10 (AWS default 1,000). Request an increase before launch; do not plan on reserved concurrency.                                                                                 | ADR 0011                       |
 
 ## NGO credits
 
@@ -41,10 +43,13 @@ The AWS Nonprofit Credit Program exists, but every eligibility page found was US
 - `TRUST_PROXY` must match the real hop count behind CloudFront.
 - A second small Lambda on an EventBridge schedule runs `db:cleanup-unverified`.
 - `createDb` sets a 10 second `statement_timeout`; migrations need their own connection without it.
+- `createDb` sets no pool size, so `pg` uses 10 per instance. Add an option so Lambda uses 1 or 2.
 - The in-memory rate limits are per Lambda instance. Accepted for now.
 
 ## Open
 
 - **Ticket list (Q23):** the proposed order is `lambda.ts` and bundle step, OpenTofu bootstrap with the state bucket, CloudFront with S3 and `/api` routing, Lambda plus Neon plus SSM in OpenTofu, GitHub Actions with OIDC for migrate and deploy, budget alarm and log retention, weekly backup. Not yet approved; no issues created.
+- Outcome of the Lambda concurrency increase request (applied quota is 10 today).
+- SES production access before registration opens, which needs a domain (not yet agreed), and whether the API Lambda starts at 1024 MB (proposed, not yet agreed).
 - NGO credit eligibility, and who will own the account if credits come through.
 - UNVERIFIED items in the two research notes, mainly: Lambda cold-start numbers, function-URL pricing, whether CloudFront flat-rate plans work on the Free plan, Neon Free restore window and role limits, SES sandbox rules for new accounts.

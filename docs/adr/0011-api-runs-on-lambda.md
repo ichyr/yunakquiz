@@ -26,6 +26,7 @@ flowchart LR
     state[("S3 bucket<br/>OpenTofu state<br/>private, encrypted")]
     backup[("S3 bucket<br/>weekly pg_dump<br/>planned")]
     budget["AWS Budgets<br/>email alerts at $5 and $10"]
+    alarms["CloudWatch alarms and dashboard<br/>notify by SNS email"]
   end
 
   neon[("Neon Postgres, Free plan<br/>aws-eu-central-1<br/>outside the AWS account")]
@@ -37,10 +38,11 @@ flowchart LR
   api -->|"pooled connection, pool of 1 to 2"| neon
   api -->|"send mail, IAM role"| ses
   api --> logs
+  logs --> alarms
   eb -.-> cleanup
   cleanup -.-> neon
 
-  gha -.->|"1 migrate, direct connection,<br/>advisory lock"| neon
+  gha -.->|"1 migrate, direct connection"| neon
   gha -.->|"2 sync web build,<br/>invalidate cache"| s3web
   gha -.->|"3 update function code"| api
   gha -.->|"tofu plan and apply"| state
@@ -69,11 +71,44 @@ Costs are monthly at tiny traffic, from the research note. Items marked "not re-
 - **CloudFront rules:** `/api/*` is never cached. Cookies and the custom header the API requires (see ADR 0008) must be forwarded. The function URL is locked so only CloudFront can invoke it. `TRUST_PROXY` must match the real hop count so the rate limiter sees the client address.
 - **Rate limits:** `@fastify/rate-limit` and the counters in `password-reset.ts` are per instance. We accept that at this size. Move them into Postgres if abuse shows up.
 - **Scheduled work:** `db:cleanup-unverified` needs a scheduler, so a second small Lambda runs it from an EventBridge schedule.
-- **Database connections:** pool size 1 to 2 per instance, and Neon's pooled connection string.
+- **Database connections:** pool size 1 to 2 per instance, and Neon's pooled connection string. `createDb` sets no pool size today, so `pg` defaults to 10 per instance; add an option so Lambda can set it to 1 or 2. Migrations need their own connection without the API's 10 second `statement_timeout`.
 - **Mail:** SES is called with the function's IAM role, not stored keys.
 - **Large uploads:** the 6 MB limit means media will go straight to S3 through presigned URLs, not through the API.
 
+## Capacity and operating signals
+
+**Account quota (observed 2026-12-10).** Service Quotas for Lambda shows an applied limit of **10 concurrent executions** on this account, against an AWS default of 1,000. AWS reduces the limit on new accounts ([Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)). One instance serves one request at a time, so at most 10 requests run at once, shared by the API and the cleanup function. AWS may also refuse any reserved concurrency that would leave too little unreserved, so we do not plan to use reserved concurrency to cap the API.
+
+**Expected load (estimate, not measured).** About 1,000 users a day at 30 to 100 API calls each is 30k to 100k requests a day. Peak is roughly 10 requests a second, so 1 to 5 instances. That is within 10. A burst is not: a troop of 40 logging in at once, with argon2 hashing taking a few hundred milliseconds each, could need 40 instances. Throttled requests fail; the browser does not retry a 429 by itself. Break-even against a roughly $9 always-on box is about 200k requests a day, several times above this load.
+
+**Actions**
+
+1. Request an increase to 1,000 in Service Quotas (Lambda, Concurrent executions) before launch. A new account may be refused until it has usage; if so, open a support case.
+2. Start the API at 1024 MB of memory so logins get more CPU and free the instance sooner. Tune down after measuring.
+3. Load test the deployed API before launch, for example 30 parallel logins, and read the Throttles metric.
+4. Neon Free allows 100 CU-hours a month. With 10 or more active hours a day at 0.25 CU that is about 75, which is close. Check Neon's usage page weekly. Neon usage is not in CloudWatch.
+5. Request SES production access before real scouts register: new SES accounts are, as far as I recall, limited to 200 emails a day to verified addresses (UNVERIFIED).
+
+**Alarms.** Eight CloudWatch alarms notify an SNS email topic. Thresholds are starting points to tune after the first weeks. AWS charges per alarm beyond a small free allowance (not re-checked), which is why the set is small.
+
+| #   | Alarm                                                                             | Starting threshold                 | Signal                                                   |
+| --- | --------------------------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------- |
+| 1   | Lambda `Throttles`                                                                | any                                | We hit the concurrency limit. The first alarm to expect. |
+| 2   | Lambda `Errors`                                                                   | more than 5 in 5 minutes           | The API is failing.                                      |
+| 3   | Lambda `Duration` p95                                                             | over 1.5 s for 15 minutes          | Slow handlers, or Neon wake-ups adding up.               |
+| 4   | Cold-start share, from `REPORT` log lines with `InitDuration` (log metric filter) | over 15% of invocations for 1 hour | Traffic is too thin or spiky for Lambda.                 |
+| 5   | CloudFront `5xxErrorRate`                                                         | over 1% for 10 minutes             | Users see errors.                                        |
+| 6   | AWS Budget on Lambda spend                                                        | over $10 a month                   | Lambda costs more than an always-on box.                 |
+| 7   | SES `Reputation.BounceRate`                                                       | over 5%                            | Mail is at risk of being blocked.                        |
+| 8   | App log filter for "too many connections" or pool timeouts                        | any                                | Database connection pressure.                            |
+
+**Dashboard.** One CloudWatch dashboard: Invocations, Errors and Throttles; Duration p50, p95, p99; `ConcurrentExecutions`; cold-start count and share; CloudFront requests and 5xx rate; SES sends and bounces. CloudFront origin latency needs the paid additional-metrics option and is left out.
+
 ## Revisit when
+
+- Throttling continues after a quota increase, or AWS refuses the increase.
+- Cold-start share stays above 15%, or p95 latency above 1.5 s, for a week.
+- Lambda spend passes $10 a month, or traffic passes about 200k requests a day.
 
 - Cold starts hurt real users, or traffic is steady enough that an always-on box is cheaper than per-request pricing.
 - We need long-lived connections (WebSockets) or request bodies over 6 MB through the API.
