@@ -22,7 +22,7 @@ flowchart LR
     eb["EventBridge schedule"]
     ses["SES<br/>verified sender address"]
     ssm["SSM Parameter Store<br/>SecureString secrets"]
-    logs["CloudWatch Logs<br/>14 day retention"]
+    logs["CloudWatch Logs<br/>30 day retention"]
     state[("S3 bucket<br/>OpenTofu state<br/>private, encrypted")]
     backup[("S3 bucket<br/>weekly pg_dump<br/>planned")]
     budget["AWS Budgets<br/>email alerts at $5 and $10"]
