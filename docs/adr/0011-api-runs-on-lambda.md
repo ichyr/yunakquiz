@@ -86,6 +86,8 @@ Costs are monthly at tiny traffic, from the research note. Items marked "not re-
 1. Request an increase to 1,000 in Service Quotas (Lambda, Concurrent executions) before launch. A new account may be refused until it has usage; if so, open a support case.
 2. Start the API at 1024 MB of memory so logins get more CPU and free the instance sooner. Tune down after measuring.
 3. Load test the deployed API before launch, for example 30 parallel logins, and read the Throttles metric.
+   To link throttles to logins, the login route writes one log line per request in CloudWatch Embedded Metric Format (EMF). CloudWatch turns it into two custom metrics, `LoginCount` and `LoginDurationMs`, with no dimensions and no `PutMetricData` call, so the handler gets no extra permission, latency or failure path. Each custom metric costs about $0.30 a month (from memory, not re-checked). We compare `LoginCount` with `ConcurrentExecutions` and `Throttles` for the same minutes on the dashboard. Without it the metrics cannot tell a login burst from other traffic, because Lambda metrics carry no route.
+   The line also carries `requestId` as a property, which stays out of the metric. The `REPORT` line has the same id, so a Logs Insights query can join them to see whether a login hit a cold start. Each Lambda instance writes its own log stream, so `@logStream` shows which instance served it. Never use an instance id, email or IP as a metric dimension: each value becomes a new billed metric. A 429 from `@fastify/rate-limit` shows in the app logs while `Throttles` stays at 0; a Lambda throttle does the opposite and leaves no app log line.
 4. Neon Free allows 100 CU-hours a month. With 10 or more active hours a day at 0.25 CU that is about 75, which is close. Check Neon's usage page weekly. Neon usage is not in CloudWatch.
 5. Request SES production access before real scouts register: new SES accounts are, as far as I recall, limited to 200 emails a day to verified addresses (UNVERIFIED).
 
@@ -102,7 +104,7 @@ Costs are monthly at tiny traffic, from the research note. Items marked "not re-
 | 7   | SES `Reputation.BounceRate`                                                       | over 5%                            | Mail is at risk of being blocked.                        |
 | 8   | App log filter for "too many connections" or pool timeouts                        | any                                | Database connection pressure.                            |
 
-**Dashboard.** One CloudWatch dashboard: Invocations, Errors and Throttles; Duration p50, p95, p99; `ConcurrentExecutions`; cold-start count and share; CloudFront requests and 5xx rate; SES sends and bounces. CloudFront origin latency needs the paid additional-metrics option and is left out.
+**Dashboard.** One CloudWatch dashboard: Invocations, Errors and Throttles; Duration p50, p95, p99; `ConcurrentExecutions`; cold-start count and share; `LoginCount` and `LoginDurationMs`; CloudFront requests and 5xx rate; SES sends and bounces. CloudFront origin latency needs the paid additional-metrics option and is left out.
 
 ## Revisit when
 
