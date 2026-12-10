@@ -6,6 +6,50 @@ status: proposed
 
 We deploy to AWS with the lowest monthly cost as the first goal, aiming for about $0 to $1 while traffic is tiny. The web app is static files in S3. The whole Fastify API runs as a single Lambda function (a "Lambdalith", not one function per route) reached through a function URL. One CloudFront distribution serves both the web app and `/api/*`, so the browser sees one origin and the `SameSite=Lax` session cookie from [ADR 0008](0008-accounts-sessions-and-password-policy.md) keeps working. The database is Neon Free in `aws-eu-central-1`; the API runs in `eu-central-1` so each query stays in one region. Infrastructure is written in OpenTofu, in `infra/` at the repo root. Cost figures and sources are in [docs/aws-deployment-research.md](../aws-deployment-research.md).
 
+## MVP infrastructure
+
+Region `eu-central-1`. Everything inside the AWS box is created by OpenTofu from `infra/`. Dashed lines are deploy-time or scheduled paths, not user traffic. Items marked "planned" are in the ticket list but not built yet.
+
+```mermaid
+flowchart LR
+  user["Scout's browser"]
+
+  subgraph aws["AWS account, eu-central-1"]
+    cf["CloudFront distribution<br/>one origin for web and API"]
+    s3web[("S3 bucket<br/>web app static files<br/>private, CloudFront OAC")]
+    api["Lambda: API<br/>whole Fastify app<br/>function URL, IAM auth via OAC"]
+    cleanup["Lambda: cleanup-unverified<br/>planned"]
+    eb["EventBridge schedule"]
+    ses["SES<br/>verified sender address"]
+    ssm["SSM Parameter Store<br/>SecureString secrets"]
+    logs["CloudWatch Logs<br/>14 day retention"]
+    state[("S3 bucket<br/>OpenTofu state<br/>private, encrypted")]
+    backup[("S3 bucket<br/>weekly pg_dump<br/>planned")]
+    budget["AWS Budgets<br/>email alerts at $5 and $10"]
+  end
+
+  neon[("Neon Postgres, Free plan<br/>aws-eu-central-1<br/>outside the AWS account")]
+  gha["GitHub Actions<br/>OIDC role, no stored keys"]
+
+  user -->|"HTTPS, all paths"| cf
+  cf -->|"default: /*"| s3web
+  cf -->|"/api/*, not cached,<br/>cookies forwarded"| api
+  api -->|"pooled connection, pool of 1 to 2"| neon
+  api -->|"send mail, IAM role"| ses
+  api --> logs
+  eb -.-> cleanup
+  cleanup -.-> neon
+
+  gha -.->|"1 migrate, direct connection,<br/>advisory lock"| neon
+  gha -.->|"2 sync web build,<br/>invalidate cache"| s3web
+  gha -.->|"3 update function code"| api
+  gha -.->|"tofu plan and apply"| state
+  gha -.->|"pg_dump"| backup
+  ssm -.->|"read by OpenTofu at deploy,<br/>injected as Lambda env vars"| api
+```
+
+Why one distribution: the browser sees a single origin, so the `SameSite=Lax` session cookie from [ADR 0008](0008-accounts-sessions-and-password-policy.md) works on the default `cloudfront.net` address and later on a custom domain with no change.
+
 ## Considered options
 
 Costs are monthly at tiny traffic, from the research note. Items marked "not re-checked" were not verified there.
