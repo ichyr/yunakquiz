@@ -12,7 +12,7 @@ Status: proposed. Context: [ADR 0011](adr/0011-api-runs-on-lambda.md) (Lambda AP
 2. **Backward-compatible migrations ("expand, then contract").** While a deploy is rolling out, the old code and the new code both talk to the new schema. So a change that removes or renames a column takes two releases: add the new shape and write to both, then remove the old one in a later release. This lets us roll back code without rolling back the database.
 3. **Separate database roles.** A migration role may change the schema. The API's runtime role may only read and write rows.
 4. **One migration run at a time.** Drizzle's migrator takes no lock (checked in `drizzle-orm` 0.45.4, `pg-core/dialect.js`: it reads the last applied migration, then applies the pending ones in one transaction, and the read happens before the transaction). Two overlapping runs would both see the same pending list. For the MVP we serialise runs in CI with a `concurrency` group (see Phase 2): a second deploy waits in a queue until the first finishes. A Postgres advisory lock in `migrate.ts` is later hardening (see "Later hardening: advisory lock").
-5. **A recovery point.** For the MVP this is the weekly `pg_dump` to S3. Taking a Neon branch (an instant copy of the database) before a risky migration is optional and manual.
+5. **A recovery point.** For the MVP this is the weekly `pg_dump` to S3. Before a risky migration, take a manual `pg_dump`. After the move to RDS, the migrate job takes an RDS snapshot first (see ADR 0014). We do not use Neon branches.
 6. **Failure stops the deploy.** If the migrate job fails, the deploy job does not start.
 
 ## Later hardening: advisory lock
@@ -56,7 +56,7 @@ Each phase is shippable alone. Do them in order.
 ### Phase 3: guardrails
 
 - Two Postgres roles in Neon: `migrator` (schema changes) and `app` (runtime). `DATABASE_URL` for the Lambda uses `app`; the GitHub secret uses `migrator`. The `neondatabase/neon` OpenTofu provider has a `neon_role` resource. Neon's docs did not state a limit on Postgres roles per project on the Free plan (UNVERIFIED). Table-level grants for `app` (and default privileges for future tables) still have to be set with SQL, in a migration or a bootstrap script, because the provider manages roles, not grants.
-- Optional and manual, not a pipeline step: before a risky migration, create a Neon branch by hand as a restore point. The Free plan allows 10 branches per project, root branch included ([Neon plans](https://neon.com/docs/introduction/plans)), so delete old ones. If this becomes a pipeline step later, the job must prune its own branches. Check which restore window the Free plan gives before relying on point-in-time restore (UNVERIFIED).
+- Recovery point before a risky migration: a manual `pg_dump` on Neon Free, an RDS snapshot taken by the migrate job after the move to RDS (ADR 0014). Neon's Free history window is 6 hours, capped at 1 GB of changes.
 - Add a CI check that fails a pull request if a migration contains a destructive statement (`DROP COLUMN`, `DROP TABLE`, `RENAME`, `ALTER ... TYPE`) without an explicit marker such as a `-- destructive: approved` comment. This enforces expand-then-contract in review.
 - Acceptance: the Lambda cannot run DDL; a destructive migration without the marker fails CI.
 
@@ -71,6 +71,6 @@ If the database moves into a private network (RDS in a VPC), GitHub Actions can 
 
 ## Open questions
 
-- Free plan: how long is the point-in-time restore window, and is there a limit on Postgres roles? Check the Neon docs before Phase 3.
+- Free plan: is there a limit on Postgres roles? Check the Neon docs before Phase 3.
 - Migrations need a connection without the API's 10 second `statement_timeout` set in `createDb`. Decide in Phase 1 whether `migrate.ts` builds its own pool or `createDb` takes a timeout option.
 - Who owns the `app` role's grants after a migration adds a table: a default-privileges statement, or an explicit grant in each migration?
