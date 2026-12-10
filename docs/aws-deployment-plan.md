@@ -34,6 +34,7 @@ Deploy the web app, API and database to AWS at the lowest possible monthly cost,
 | 20  | Request SES production access before real scouts register. That makes a domain a launch requirement for registration; the web app can run on the default address for early testing.                                            | ADR 0011                            |
 | 21  | The API Lambda starts at 1024 MB of memory for argon2 login hashing, then is tuned down after measuring.                                                                                                                       | ADR 0011                            |
 | 22  | The login route writes one EMF log line per request, giving custom metrics `LoginCount` and `LoginDurationMs` plus a `requestId` property. No instance dimension. We compare them with `Throttles` and `ConcurrentExecutions`. | ADR 0011                            |
+| 23  | Database connections use TLS with certificate checks (`sslmode=verify-full`) for the API and the migrate job, because the Lambda reaches Neon over the public internet.                                                        | ADR 0014                            |
 
 ## Repo consequences
 
@@ -42,6 +43,7 @@ Deploy the web app, API and database to AWS at the lowest possible monthly cost,
 - `TRUST_PROXY` must match the real hop count behind CloudFront.
 - A second small Lambda on an EventBridge schedule runs `db:cleanup-unverified`.
 - `createDb` sets a 10 second `statement_timeout`; migrations need their own connection without it.
+- `createDb` sets no `ssl` option; production relies on `sslmode=verify-full` in `DATABASE_URL`, with a check that it is present (decision 23).
 - `createDb` sets no pool size, so `pg` uses 10 per instance. Add an option so Lambda uses 1 or 2.
 - The in-memory rate limits are per Lambda instance. Accepted for now.
 - The login route writes an EMF log line with `LoginCount`, `LoginDurationMs` and `requestId` (decision 22).
