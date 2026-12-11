@@ -7,6 +7,7 @@ Before writing or reviewing code here, read [CODING_STANDARDS.md](CODING_STANDAR
 ## Database
 
 - The database is the only source of truth for Quizzes (ADR 0009). Seed Quizzes live in `seed/`; `pnpm db:seed` imports each one once, as an ownerless published Quiz, and skips any slug that exists. It never updates or deletes a Quiz or Category, so edits and Quizzes written in the app survive a rerun. Do not add code that makes the seed delete.
+- `createDb(url, { poolSize })` sets the pool size; `DB_POOL_SIZE` feeds it in `server.ts` (unset keeps pg's default of 10; Lambda uses 1 or 2). When `NODE_ENV` is not `development` or `test`, startup fails unless `DATABASE_URL` has an `sslmode` other than `disable` (`requireDatabaseUrl()` in `src/db/url.ts`, used by the server, migrate, seed and cleanup entry points).
 - After changing the Drizzle schema, run `pnpm db:generate`, then `pnpm db:migrate`.
 
 ## Testing

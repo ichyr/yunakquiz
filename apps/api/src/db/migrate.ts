@@ -1,5 +1,5 @@
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { requireEnv } from '../env.ts';
+import { requireDatabaseUrl } from './url.ts';
 import { createDb, type Db } from './client.ts';
 
 const migrationsFolder = new URL('../../drizzle', import.meta.url).pathname;
@@ -9,7 +9,7 @@ export function migrateDatabase(db: Db) {
 }
 
 if (import.meta.main) {
-  const { db, close } = createDb(requireEnv('DATABASE_URL'));
+  const { db, close } = createDb(requireDatabaseUrl());
   await migrateDatabase(db);
   await close();
   console.log('Migrations applied');
