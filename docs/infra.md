@@ -56,7 +56,7 @@ aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/index.htm
 tofu -chdir=infra output -raw web_url   # open it, then refresh on a deep link
 ```
 
-Run the `aws` commands with the same `AWS_PROFILE` as the apply. A change to `web.tf` that touches the distribution can take several minutes to deploy. The distribution is created disabled-free but empty: until the first upload the site answers with an S3 access error.
+Run the `aws` commands with the same `AWS_PROFILE` as the apply. A change to `web.tf` that touches the distribution can take several minutes to deploy. The distribution starts empty: until the first upload the site answers with an S3 access error.
 
 ## Checks
 
