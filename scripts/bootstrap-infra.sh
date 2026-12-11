@@ -204,7 +204,8 @@ TOTAL_STAGES=7
 REGION="eu-central-1"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INFRA="$REPO_ROOT/infra"
-ENV_FILE="${ENV_FILE:-$REPO_ROOT/.env}"
+# Not the repo-root .env: the API reads that, and AWS_PROFILE there would change how it reaches AWS.
+ENV_FILE="${ENV_FILE:-$INFRA/.env}"
 
 banner "AWS bootstrap: account, logins and the OpenTofu state bucket"
 
@@ -290,7 +291,7 @@ if [[ "$ARN" == *":root" ]]; then
 fi
 write_env AWS_PROFILE "yunakquiz"
 write_env AWS_REGION "$REGION"
-write_env AWS_ACCOUNT_ID "$ACCOUNT_ID"
+write_env TF_CLI_ARGS_init "-backend-config=backend.hcl"
 STATE_BUCKET="yunakquiz-tfstate-$ACCOUNT_ID"
 pause "Account id $ACCOUNT_ID, bucket will be $STATE_BUCKET. Press Enter."
 
@@ -314,7 +315,6 @@ sed -e "s|^\( *bucket *= *\)\"BUCKET\"|\1\"$STATE_BUCKET\"|" \
   "$INFRA/bootstrap/backend.s3.tf.example" > "$INFRA/bootstrap/backend.tf"
 (cd "$INFRA/bootstrap" && tofu init -migrate-state -force-copy -input=false)
 printf 'bucket = "%s"\nregion = "%s"\n' "$STATE_BUCKET" "$REGION" > "$INFRA/backend.hcl"
-write_env STATE_BUCKET "$STATE_BUCKET"
 (cd "$INFRA" && tofu init -backend-config=backend.hcl -input=false && tofu validate && tofu plan -input=false)
 say "Check: the plan says  No changes  (the main stack has no resources yet) and  tofu validate  passed."
 SKIPPED+=("Commit infra/bootstrap/backend.tf and infra/backend.hcl (git add them; neither holds a secret)")

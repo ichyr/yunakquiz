@@ -18,7 +18,7 @@ Run the wizard once, from the repo root:
 
 It tells you each manual step and how to check it: AWS account on the Paid plan, root MFA, a personal admin login (IAM Identity Center) and an AWS CLI profile named `yunakquiz`. Then it runs the first apply from your laptop with local state, moves that state into the new bucket, writes `infra/backend.hcl` and plans the main stack. Commit `infra/backend.hcl` and `infra/bootstrap/backend.tf` afterwards; neither holds a secret.
 
-You can re-run it: it keeps values it already saved in `.env`, and a second apply changes nothing.
+The wizard saves `AWS_PROFILE`, `AWS_REGION` and `TF_CLI_ARGS_init` in `infra/.env` (gitignored; template in `infra/.env.example`), not in the repo-root `.env`, which the API reads. You can re-run it: it keeps the values it already saved, and a second apply changes nothing.
 
 ## First apply from a laptop
 
@@ -26,14 +26,16 @@ After the bootstrap (or from a clean checkout of a repo that was bootstrapped):
 
 ```
 aws sso login --profile yunakquiz
-export AWS_PROFILE=yunakquiz
 cd infra
-tofu init -backend-config=backend.hcl
+set -a; source .env; set +a   # AWS_PROFILE, AWS_REGION, TF_CLI_ARGS_init (copy .env.example if it is missing)
+tofu init
 tofu validate
 tofu plan -out=plan.tfplan
 # read the plan, then:
 tofu apply plan.tfplan
 ```
+
+`TF_CLI_ARGS_init` makes `tofu init` read `backend.hcl`. Without it, run `tofu init -backend-config=backend.hcl`; a bare `tofu init` asks for the bucket and fails with "Missing region value".
 
 Read every plan before applying; it is the main safeguard (ADR 0013). Never delete the state bucket: `prevent_destroy` makes a plan that removes it fail. To retire it on purpose, remove that block in a reviewed change first.
 
