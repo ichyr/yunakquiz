@@ -223,8 +223,18 @@ for tool in tofu aws; do
     exit 1
   fi
 done
-step "Check: run  tofu version  (must say 1.10 or newer) and  aws --version  (must say aws-cli/2)."
-pause "Both look right? Press Enter."
+TOFU_VERSION=$(tofu version | head -n1 | sed -E 's/^[^0-9]*([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')
+AWS_VERSION=$(aws --version 2>&1 | sed -E 's/^aws-cli\/([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')
+if [[ "$(printf '1.10\n%s\n' "$TOFU_VERSION" | sort -V | head -n1)" != "1.10" ]]; then
+  warn "OpenTofu $TOFU_VERSION is too old: the S3 state lock file (use_lockfile) needs 1.10 or newer."
+  exit 1
+fi
+if [[ "${AWS_VERSION%%.*}" != "2" ]]; then
+  warn "AWS CLI $AWS_VERSION is too old: aws configure sso needs version 2."
+  exit 1
+fi
+printf '  %s✓%s OpenTofu %s, AWS CLI %s\n' "$GREEN" "$RESET" "$TOFU_VERSION" "$AWS_VERSION"
+pause "Press Enter."
 
 stage "AWS account on the Paid plan"
 say "The Free plan closes the account after 6 months, so choose the Paid plan (ADR 0013)."
@@ -252,17 +262,23 @@ step "Choose Enable. Accept an AWS Organizations account instance if asked."
 step "Users → Add user: your own email and name. Open the invitation mail and set a password and MFA."
 step "Permission sets → Create: use the predefined AdministratorAccess set."
 step "AWS accounts → select your account → Assign users or groups → your user and AdministratorAccess."
-step "Settings page: copy the AWS access portal URL (looks like https://d-xxxxxxxxxx.awsapps.com/start)."
+step "Settings page: copy the AWS access portal URL (looks like https://d-xxxxxxxxxx.awsapps.com/start). You paste it in the next stage."
 note "Menu names move between releases. If one is missing, the AWS docs for IAM Identity Center are the reference."
-ask SSO_START_URL "Paste the access portal URL:"
-write_env SSO_START_URL "$SSO_START_URL"
+pause "Press Enter when the user, permission set and assignment exist."
 
 stage "Connect the AWS CLI to that login"
-say "A browser tab opens for you to approve. Name the profile  yunakquiz  when asked."
-say "Use the same SSO region (eu-central-1), the scope sso:account:access, and default region eu-central-1."
-pause "Press Enter to start  aws configure sso."
-aws configure sso --profile yunakquiz
-aws sso login --profile yunakquiz
+if aws sts get-caller-identity --profile yunakquiz >/dev/null 2>&1; then
+  say "Profile yunakquiz already works. Nothing to configure."
+elif aws configure list-profiles 2>/dev/null | grep -qx yunakquiz; then
+  say "Profile yunakquiz exists but its session expired. A browser tab opens for you to approve."
+  aws sso login --profile yunakquiz
+else
+  say "A browser tab opens for you to approve. When asked, paste the access portal URL from the last stage."
+  say "Use SSO region eu-central-1, the scope sso:account:access, default region eu-central-1, and name the profile  yunakquiz."
+  pause "Press Enter to start  aws configure sso."
+  aws configure sso --profile yunakquiz
+  aws sso login --profile yunakquiz
+fi
 export AWS_PROFILE=yunakquiz AWS_REGION="$REGION"
 IDENTITY=$(aws sts get-caller-identity --output text --query '[Account,Arn]')
 ACCOUNT_ID=${IDENTITY%%$'\t'*}
@@ -293,7 +309,8 @@ pause "Bucket looks right? Press Enter."
 
 stage "Move state into the bucket and plan the main stack"
 say "This keeps the bootstrap state next to everything else, so it is not lost with this laptop."
-sed -e "s/BUCKET/$STATE_BUCKET/" -e "s/REGION/$REGION/" \
+sed -e "s|^\( *bucket *= *\)\"BUCKET\"|\1\"$STATE_BUCKET\"|" \
+    -e "s|^\( *region *= *\)\"REGION\"|\1\"$REGION\"|" \
   "$INFRA/bootstrap/backend.s3.tf.example" > "$INFRA/bootstrap/backend.tf"
 (cd "$INFRA/bootstrap" && tofu init -migrate-state -force-copy -input=false)
 printf 'bucket = "%s"\nregion = "%s"\n' "$STATE_BUCKET" "$REGION" > "$INFRA/backend.hcl"

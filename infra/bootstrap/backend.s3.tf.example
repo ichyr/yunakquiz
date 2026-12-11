@@ -1,4 +1,4 @@
-# The wizard copies this to backend.tf (replacing BUCKET and REGION) and runs
+# The wizard copies this to backend.tf (filling in the bucket and region below) and runs
 # `tofu init -migrate-state`, which moves the bootstrap state into the bucket it created.
 terraform {
   backend "s3" {
