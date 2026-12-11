@@ -49,7 +49,7 @@ cd infra/bootstrap && tofu init -backend=false && tofu validate
 
 ## Before production launch
 
-Production holds real user data, including data about children (see [data-governance.md](data-governance.md)). These items are accepted for the local and test stages and must be closed first.
+Production holds real user data, including data about children (see [data-governance.md](data-governance.md)). These items are accepted for the local and test stages and must be closed first. The full launch checklist is tracked in [#103](https://github.com/ichyr/yunakquiz/issues/103); the KMS item is listed there too.
 
 - [ ] **Encrypt the state bucket with a customer-managed KMS key (trivy AWS-0132).** The bucket uses SSE-S3 today. State holds secrets (ADR 0012), so move `aws_s3_bucket_server_side_encryption_configuration` to `aws:kms` with a key that has a rotation policy and a key policy limited to the infra role. Create the key in `infra/bootstrap` before the bucket's encryption changes, and plan for about $1 a month. Then delete `AWS-0132` from `infra/.trivyignore`.
 - [ ] Decide on access logging for the state bucket (trivy AWS-0089), for example CloudTrail data events, or keep the exception with a reason.
