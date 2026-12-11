@@ -1,0 +1,12 @@
+# Accepted findings for `trivy config`. Run: trivy config infra --ignorefile infra/.trivyignore
+# Each entry needs a reason and, when it is temporary, the launch item that removes it.
+
+# State bucket uses SSE-S3 (AES256), not a customer-managed KMS key. Acceptable while the
+# stack is local or a test stage with no real user data (ADR 0013 only asks for "encrypted").
+# TEMPORARY: switch to a KMS key before production, which will hold real user data.
+# Tracked in docs/infra.md, "Before production launch".
+AWS-0132
+
+# State bucket has no access logging. Needs a second bucket to receive logs, which adds cost and
+# surface for no gain at this size. Revisit with CloudTrail data events if audit is needed.
+AWS-0089
