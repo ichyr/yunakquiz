@@ -16,10 +16,10 @@ const databaseUrl = requireEnv('DATABASE_URL');
 assertSecureDatabaseUrl(databaseUrl);
 // DB_POOL_SIZE: connections per instance. Unset keeps the default of 10; Lambda sets 1 or 2.
 const poolSizeEnv = optionalEnv('DB_POOL_SIZE', '');
-const poolSize = poolSizeEnv === '' ? undefined : Number(poolSizeEnv);
-if (poolSize !== undefined && (!Number.isInteger(poolSize) || poolSize < 1)) {
+if (poolSizeEnv !== '' && !/^[1-9]\d*$/.test(poolSizeEnv)) {
   throw new Error('DB_POOL_SIZE must be a positive integer');
 }
+const poolSize = poolSizeEnv === '' ? undefined : Number(poolSizeEnv);
 const { db, close } = createDb(databaseUrl, {
   poolSize,
   onError: (error) => app.log.error(error, 'Idle database client error'),

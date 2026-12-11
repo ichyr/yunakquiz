@@ -1,12 +1,21 @@
 import { isLocalEnvironment } from '../env.ts';
 
+// Modes that make pg use TLS. `disable`, `allow`, `prefer` and typos are refused.
+const tlsModes = new Set(['require', 'verify-ca', 'verify-full', 'no-verify']);
+
 /** In production the database URL must name a TLS mode, so an unencrypted connection cannot ship. */
 export function assertSecureDatabaseUrl(databaseUrl: string): void {
   if (isLocalEnvironment()) return;
-  const sslmode = new URL(databaseUrl).searchParams.get('sslmode');
-  if (!sslmode || sslmode === 'disable') {
+  let sslmode: string | null;
+  try {
+    sslmode = new URL(databaseUrl).searchParams.get('sslmode');
+  } catch {
+    // Never echo the URL: it holds the password.
+    throw new Error('DATABASE_URL is not a valid URL (escape special characters in the password)');
+  }
+  if (!sslmode || !tlsModes.has(sslmode)) {
     throw new Error(
-      'DATABASE_URL must set sslmode (for example sslmode=verify-full) when NODE_ENV is not development or test',
+      'DATABASE_URL must set sslmode to require, verify-ca or verify-full when NODE_ENV is not development or test',
     );
   }
 }

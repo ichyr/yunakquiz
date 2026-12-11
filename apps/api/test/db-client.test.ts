@@ -37,10 +37,27 @@ const productionEnv = {
   HOST: '127.0.0.1',
 };
 
+describe('startup pool size check', () => {
+  it.each(['0', 'abc', '1.5', '0x2', '1e1'])('refuses DB_POOL_SIZE=%s', (value) => {
+    const result = spawnSync('node', ['src/server.ts'], {
+      env: {
+        ...productionEnv,
+        DATABASE_URL: 'postgres://u:p@127.0.0.1:1/db?sslmode=require',
+        DB_POOL_SIZE: value,
+      },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('DB_POOL_SIZE');
+  });
+});
+
 describe('production startup database URL check', () => {
   it.each([
     ['names no sslmode', 'postgres://u:p@127.0.0.1:1/db'],
     ['sets sslmode=disable', 'postgres://u:p@127.0.0.1:1/db?sslmode=disable'],
+    ['sets sslmode=prefer', 'postgres://u:p@127.0.0.1:1/db?sslmode=prefer'],
   ])('refuses to start when the URL %s', (_label, url) => {
     const result = spawnSync('node', ['src/server.ts'], {
       env: { ...productionEnv, DATABASE_URL: url },
@@ -49,6 +66,16 @@ describe('production startup database URL check', () => {
     });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('sslmode');
+  });
+
+  it('does not print the URL when it is malformed', () => {
+    const result = spawnSync('node', ['src/server.ts'], {
+      env: { ...productionEnv, DATABASE_URL: 'postgres://u:s3cret@pass@@host/db' },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).not.toContain('s3cret');
   });
 
   it('starts with sslmode=verify-full', async () => {
