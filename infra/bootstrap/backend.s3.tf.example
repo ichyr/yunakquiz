@@ -1,0 +1,11 @@
+# The wizard copies this to backend.tf (replacing BUCKET and REGION) and runs
+# `tofu init -migrate-state`, which moves the bootstrap state into the bucket it created.
+terraform {
+  backend "s3" {
+    bucket       = "BUCKET"
+    key          = "bootstrap/terraform.tfstate"
+    region       = "REGION"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
