@@ -31,3 +31,8 @@ output "ssm_secret_names" {
   description = "SSM parameter names holding the secrets (values are set by hand)."
   value       = { for k, p in aws_ssm_parameter.secret : k => p.name }
 }
+
+output "api_function_url" {
+  description = "Direct function URL. It must answer 403 to unsigned callers; use web_url + /api/ instead."
+  value       = aws_lambda_function_url.api.function_url
+}

@@ -41,7 +41,7 @@ Read every plan before applying; it is the main safeguard (ADR 0013). Never dele
 
 ## Web app (S3 and CloudFront)
 
-`infra/web.tf` holds a private S3 bucket (`yunakquiz-web-<account id>`, all public access blocked, readable only by the distribution through origin access control) and one CloudFront distribution on the default `*.cloudfront.net` address. A CloudFront Function rewrites paths with no file extension to `/index.html`, so deep links reload into the single-page app. It is a function, not `custom_error_response`, so `/api/*` errors are not rewritten when [#97](https://github.com/ichyr/yunakquiz/issues/97) adds that behavior (an `ordered_cache_behavior` plus a function URL origin on the same distribution).
+`infra/web.tf` holds a private S3 bucket (`yunakquiz-web-<account id>`, all public access blocked, readable only by the distribution through origin access control) and one CloudFront distribution on the default `*.cloudfront.net` address. A CloudFront Function rewrites paths with no file extension to `/index.html`, so deep links reload into the single-page app. It is a function, not `custom_error_response`, so `/api/*` errors are not rewritten.
 
 Upload the web build after the apply, from the repo root:
 
@@ -57,6 +57,29 @@ tofu -chdir=infra output -raw web_url   # open it, then refresh on a deep link
 ```
 
 Run the `aws` commands with the same `AWS_PROFILE` as the apply. A change to `web.tf` that touches the distribution can take several minutes to deploy. The distribution starts empty: until the first upload the site answers with an S3 access error.
+
+## API Lambda
+
+`infra/api.tf` runs the whole API as one Lambda (`yunakquiz-api`, Node.js 24, arm64, 1024 MB, handler `lambda.handler`) with a function URL using `AWS_IAM` auth. The same distribution routes `/api/*` to it (origin access control, signed with SigV4; a Lambda permission lets only that distribution invoke it). `/api/*` uses `Managed-CachingDisabled` and `Managed-AllViewerExceptHostHeader`, so nothing is cached and cookies, query strings and `X-Requested-With` reach the API. The log group `/aws/lambda/yunakquiz-api` keeps logs 30 days. See ADR 0011.
+
+Secrets reach the function as environment variables read from `aws_ssm_parameter.secret` (`DATABASE_URL`, `PASSWORD_PEPPERS`), so they sit in the state and the function configuration (ADR 0012). Other settings: `NODE_ENV=production`, `DB_POOL_SIZE=2`, `MAIL_FROM` (variable `mail_from`, placeholder default) and `WEB_BASE_URL` (variable `web_base_url`, unset by default). `WEB_BASE_URL` cannot point at the distribution's own domain in this stack, since the distribution already depends on the function. Set it from the first apply's `web_url` (or a custom domain later) in `terraform.tfvars` and apply again. `TRUST_PROXY` is not set, so the Lambda default of 1 applies (hop count behind CloudFront is UNVERIFIED).
+
+Build the zip before `plan` or `apply` (it needs network for the arm64 binary):
+
+```
+pnpm --filter @yunakquiz/api bundle:lambda
+```
+
+Set the secrets (see "Set the secrets") before the first apply, or the function starts with `REPLACE_ME` and fails. Check after the apply:
+
+```
+URL=$(tofu -chdir=infra output -raw web_url); FN=$(tofu -chdir=infra output -raw api_function_url)
+curl -i "$URL/api/health"          # 200
+curl -i "$FN"                      # 403, the function URL refuses unsigned callers
+curl -i "$URL/api/health" -H 'Cache-Control: no-cache' | grep -i x-cache   # "Miss from cloudfront", never "Hit"
+```
+
+Then log in through `$URL` and confirm the next request carries the cookie. UNVERIFIED: none of this has been applied. A known OAC limit: for `POST`/`PUT` through a Lambda origin, CloudFront signs with SigV4 and AWS documents that viewers must send an `x-amz-content-sha256` header holding the body's SHA-256. If a login `POST` fails with 403, that header (set by the web app's fetch) is the cause to check first.
 
 ## Neon and secrets
 

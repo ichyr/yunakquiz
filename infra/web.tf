@@ -1,6 +1,5 @@
 # Web app: private S3 bucket behind CloudFront with origin access control (issue #95, ADR 0011).
-# The distribution is the single origin for the browser. `/api/*` is added in #97 as an
-# `ordered_cache_behavior` plus a Lambda function URL origin; nothing here needs to change for that.
+# The distribution is the single origin for the browser. `/api/*` goes to the API Lambda (api.tf).
 
 resource "aws_s3_bucket" "web" {
   bucket = "yunakquiz-web-${data.aws_caller_identity.current.account_id}"
@@ -46,7 +45,7 @@ resource "aws_cloudfront_origin_access_control" "web" {
 
 # Single-page-app fallback. A viewer-request function rewrites paths without a file extension to
 # /index.html. This is used instead of distribution-level custom_error_response, which would also
-# rewrite 403 and 404 answers from `/api/*` once #97 adds it.
+# rewrite 403 and 404 answers from `/api/*`.
 resource "aws_cloudfront_function" "spa_fallback" {
   name    = "yunakquiz-spa-fallback"
   runtime = "cloudfront-js-2.0"
@@ -84,6 +83,32 @@ resource "aws_cloudfront_distribution" "web" {
     domain_name              = aws_s3_bucket.web.bucket_regional_domain_name
     origin_id                = "web-s3"
     origin_access_control_id = aws_cloudfront_origin_access_control.web.id
+  }
+
+  origin {
+    # The function URL is "https://<id>.lambda-url.<region>.on.aws/"; CloudFront wants the host only.
+    domain_name              = trimsuffix(trimprefix(aws_lambda_function_url.api.function_url, "https://"), "/")
+    origin_id                = "api-lambda"
+    origin_access_control_id = aws_cloudfront_origin_access_control.api.id
+
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
+  # Never cached. Cookies, query strings and the X-Requested-With header reach the API.
+  ordered_cache_behavior {
+    path_pattern             = "/api/*"
+    target_origin_id         = "api-lambda"
+    viewer_protocol_policy   = "https-only"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods           = ["GET", "HEAD"]
+    compress                 = true
+    cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
   }
 
   default_cache_behavior {
