@@ -31,6 +31,10 @@ Another Postgres (often the repo's own `yunakquiz-postgres-1`) may already run, 
 
 - When you finish, run `pnpm db:test-db drop <ticket>`. `drop` closes any connection still open on those databases, and dropping a database that does not exist is not an error.
 
+## Lambda
+
+- `src/lambda.ts` exports `handler` (function-URL events, `@fastify/aws-lambda`); `server.ts` stays for local dev. Both build the app through `buildAppFromEnv()` in `src/config.ts`, so env handling lives in one place. `TRUST_PROXY` defaults to 1 in Lambda (UNVERIFIED hop count behind CloudFront; set the env var to correct it). Tests: `test/lambda.test.ts`. The bundle step is a separate ticket.
+
 ## Mail
 
 - Code sends mail through the `Mailer` interface (`src/mailer.ts`). `buildApp` takes a `mailer`; tests get a fake with an `outbox` per app instance, `server.ts` the SES one.
