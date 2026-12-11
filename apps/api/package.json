@@ -15,13 +15,16 @@
     "db:cleanup-unverified": "node --env-file=../../.env.development --env-file-if-exists=../../.env scripts/cleanup-unverified.ts",
     "db:test-db": "node --env-file=../../.env.development --env-file-if-exists=../../.env scripts/test-db.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bundle:lambda": "node scripts/bundle-lambda.ts",
+    "check:lambda": "node scripts/check-lambda-bundle.ts"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.165",
     "@types/node": "^26.6.5",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"
   },
