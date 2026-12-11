@@ -5,8 +5,8 @@ All AWS resources are OpenTofu code in `infra/` ([ADR 0013](adr/0013-infrastruct
 ## Layout
 
 - `infra/bootstrap/`: its own small stack. It creates the private, encrypted, versioned state bucket `yunakquiz-tfstate-<account id>`, with `prevent_destroy`, a TLS-only bucket policy and 90-day expiry for old state versions.
-- `infra/`: the main stack. State lives in that bucket (`use_lockfile`, no DynamoDB). It holds the web app resources (`web.tf`); later tickets add more.
-- Providers are pinned (`~> 6.0`) and `.terraform.lock.hcl` is committed in both folders, with hashes for macOS and Linux, arm64 and amd64.
+- `infra/`: the main stack. State lives in that bucket (`use_lockfile`, no DynamoDB). It holds the web app resources (`web.tf`), the Neon project and the SSM secrets (see "Neon and secrets"); later tickets add more.
+- Providers are pinned (`aws ~> 6.0`, `neon` exactly `0.19.0-beta.5`) and `.terraform.lock.hcl` is committed in both folders, with hashes for macOS and Linux, arm64 and amd64.
 
 ## First-time bootstrap
 
@@ -57,6 +57,40 @@ tofu -chdir=infra output -raw web_url   # open it, then refresh on a deep link
 ```
 
 Run the `aws` commands with the same `AWS_PROFILE` as the apply. A change to `web.tf` that touches the distribution can take several minutes to deploy. The distribution starts empty: until the first upload the site answers with an S3 access error.
+
+## Neon and secrets
+
+`infra/neon.tf` creates the Neon project `yunakquiz` in `aws-eu-central-1` (Free plan, `prevent_destroy`). `infra/secrets.tf` creates three SSM SecureString parameters (standard tier, AWS-managed key) under `/yunakquiz/production/`: `DATABASE_URL` (pooled, for the API), `DATABASE_URL_DIRECT` (for migrations) and `PASSWORD_PEPPERS`. See ADR 0012 and ADR 0014.
+
+The Neon provider (`neondatabase/neon`, beta, pinned to exactly `0.19.0-beta.5`; only pre-releases exist) does not expose the role password. So OpenTofu creates each parameter with the placeholder `REPLACE_ME` and ignores later changes to its value (`ignore_changes = [value]`). You set the real values once. Secret values never go in `.tf` files or `.tfvars`.
+
+### Set the secrets
+
+1. Export a Neon API key for the provider: `export NEON_API_KEY=...` (Neon console, Account settings, API keys). It is never stored in the repo.
+2. After the apply, read the hosts: `tofu output neon_connection_hosts`. Reset the role password in the Neon console (or copy it from project creation).
+3. Build the two strings with `sslmode=verify-full`, the pooled host (it contains `-pooler`) for the API and the direct host for migrations, and store them:
+
+```
+aws ssm put-parameter --overwrite --type SecureString --name /yunakquiz/production/DATABASE_URL \
+  --value 'postgresql://<user>:<password>@<pooled host>/<db>?sslmode=verify-full'
+aws ssm put-parameter --overwrite --type SecureString --name /yunakquiz/production/DATABASE_URL_DIRECT \
+  --value 'postgresql://<user>:<password>@<direct host>/<db>?sslmode=verify-full'
+aws ssm put-parameter --overwrite --type SecureString --name /yunakquiz/production/PASSWORD_PEPPERS \
+  --value 'v1:<at least 16 random characters>'
+```
+
+`tofu plan` then warns (checks `database_url_tls` and `database_url_direct_tls`) while a connection string is still the placeholder, lacks `sslmode=verify-full`, or does not point at an `eu-central-1` Neon host. The warning is not an error. Rotating a secret means `put-parameter --overwrite` and a redeploy; OpenTofu does not touch the value again.
+
+### Neon fallback: create the project by hand
+
+Use this if the beta provider misbehaves (plan errors, wrong region, drift).
+
+1. In the Neon console, create a project in `AWS Europe (Frankfurt)` (`aws-eu-central-1`) with a database and an owner role.
+2. In `infra/terraform.tfvars` (not committed) or on the command line, set `manage_neon_project = false`. If the project was already created by OpenTofu, first run `tofu state rm 'neon_project.main[0]'` so OpenTofu does not try to destroy it (`prevent_destroy` would fail the plan otherwise).
+3. Copy the pooled and direct connection strings from the console, change `sslmode=require` to `sslmode=verify-full`, and store them with the `put-parameter` commands above.
+4. Provider setup still runs, so keep `NEON_API_KEY` set (any non-empty value works while no Neon resource exists; this is not verified, see below).
+
+Status: the fallback steps are written down but not yet tested once. Nobody has run them against a real Neon account.
 
 ## Checks
 
