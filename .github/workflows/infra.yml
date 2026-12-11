@@ -1,0 +1,81 @@
+name: infra
+
+on:
+  pull_request:
+    paths:
+      - infra/**
+      - .github/workflows/infra.yml
+
+concurrency:
+  group: infra-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - uses: terraform-linters/setup-tflint@v6
+      - run: tofu fmt -check -recursive infra
+      - run: tofu init -backend=false
+        working-directory: infra
+      - run: tofu validate
+        working-directory: infra
+      - run: tofu init -backend=false
+        working-directory: infra/bootstrap
+      - run: tofu validate
+        working-directory: infra/bootstrap
+      - run: tflint --chdir=infra
+      - run: tflint --chdir=infra/bootstrap
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: infra
+          trivyignores: infra/.trivyignore
+          exit-code: '1'
+
+  # Needs an AWS role the pipeline can assume (OIDC, no stored keys). Until the repository variable
+  # PLAN_ROLE_ARN is set, and on fork PRs, this job is skipped and the checks above still run.
+  plan:
+    if: vars.PLAN_ROLE_ARN != '' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.PLAN_ROLE_ARN }}
+          aws-region: eu-central-1
+      - run: tofu init -backend-config=backend.hcl
+        working-directory: infra
+      # -lock=false: a plan only reads state, so a pull request never holds the state lock.
+      - run: tofu plan -no-color -input=false -lock=false > "$RUNNER_TEMP/plan.txt"
+        working-directory: infra
+      - name: Post the plan on the pull request
+        if: always()
+        run: |
+          {
+            echo '### tofu plan'
+            echo '```'
+            head -c 60000 "$RUNNER_TEMP/plan.txt"
+            echo
+            echo '```'
+          } > "$RUNNER_TEMP/comment.md"
+          gh pr comment "${{ github.event.pull_request.number }}" --edit-last --create-if-none --body-file "$RUNNER_TEMP/comment.md"
