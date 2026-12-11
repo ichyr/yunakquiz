@@ -1,4 +1,4 @@
-import { isLocalEnvironment } from '../env.ts';
+import { isLocalEnvironment, requireEnv } from '../env.ts';
 
 // Modes that make pg use TLS. `disable`, `allow`, `prefer` and typos are refused.
 const tlsModes = new Set(['require', 'verify-ca', 'verify-full', 'no-verify']);
@@ -18,4 +18,11 @@ export function assertSecureDatabaseUrl(databaseUrl: string): void {
       'DATABASE_URL must set sslmode to require, verify-ca or verify-full when NODE_ENV is not development or test',
     );
   }
+}
+
+/** The `DATABASE_URL` of an entry point (server, migrate, seed, cleanup), checked for TLS. */
+export function requireDatabaseUrl(): string {
+  const databaseUrl = requireEnv('DATABASE_URL');
+  assertSecureDatabaseUrl(databaseUrl);
+  return databaseUrl;
 }

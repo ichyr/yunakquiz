@@ -2,7 +2,7 @@ import { SESClient } from '@aws-sdk/client-ses';
 import closeWithGrace from 'close-with-grace';
 import { buildApp } from './app.ts';
 import { createDb } from './db/client.ts';
-import { assertSecureDatabaseUrl } from './db/url.ts';
+import { requireDatabaseUrl } from './db/url.ts';
 import { createSesMailer } from './mailer.ts';
 import { parsePeppers } from './passwords.ts';
 import { parseRegistrationMode } from './registration-mode.ts';
@@ -12,8 +12,7 @@ import { isLocalEnvironment, optionalEnv, requireEnv } from './env.ts';
 const passwordPeppers = requireEnv('PASSWORD_PEPPERS');
 parsePeppers(passwordPeppers);
 
-const databaseUrl = requireEnv('DATABASE_URL');
-assertSecureDatabaseUrl(databaseUrl);
+const databaseUrl = requireDatabaseUrl();
 // DB_POOL_SIZE: connections per instance. Unset keeps the default of 10; Lambda sets 1 or 2.
 const poolSizeEnv = optionalEnv('DB_POOL_SIZE', '');
 if (poolSizeEnv !== '' && !/^[1-9]\d*$/.test(poolSizeEnv)) {

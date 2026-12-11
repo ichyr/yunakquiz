@@ -68,6 +68,21 @@ describe('production startup database URL check', () => {
     expect(result.stderr).toContain('sslmode');
   });
 
+  it.each([
+    'src/db/migrate.ts',
+    'seed/run.ts',
+    'seed/first-admin-run.ts',
+    'scripts/cleanup-unverified.ts',
+  ])('refuses to run %s without sslmode', (script) => {
+    const result = spawnSync('node', [script], {
+      env: { ...productionEnv, DATABASE_URL: 'postgres://u:p@127.0.0.1:1/db' },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('sslmode');
+  });
+
   it('does not print the URL when it is malformed', () => {
     const result = spawnSync('node', ['src/server.ts'], {
       env: { ...productionEnv, DATABASE_URL: 'postgres://u:s3cret@pass@@host/db' },
