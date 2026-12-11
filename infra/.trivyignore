@@ -10,3 +10,15 @@ AWS-0132
 # State bucket has no access logging. Needs a second bucket to receive logs, which adds cost and
 # surface for no gain at this size. Revisit with CloudTrail data events if audit is needed.
 AWS-0089
+
+# Web distribution (infra/web.tf): no access logging. Needs a log bucket (extra cost and surface);
+# CloudWatch metrics and alarms (later ticket) cover health. Revisit if audit is needed.
+AWS-0010
+
+# Web distribution has no WAF. AWS WAF costs about $5 a month plus per-request fees, against a
+# $0 to $1 target (plan decision 1). Revisit if abuse shows up.
+AWS-0011
+
+# Web bucket has no versioning. It holds only the build output, rebuilt from the repo on every
+# upload, so old versions add storage cost and no recovery value.
+AWS-0090
