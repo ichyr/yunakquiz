@@ -33,7 +33,8 @@ Another Postgres (often the repo's own `yunakquiz-postgres-1`) may already run, 
 
 ## Lambda
 
-- `src/lambda.ts` exports `handler` (function-URL events, `@fastify/aws-lambda`); `server.ts` stays for local dev. Both build the app through `buildAppFromEnv()` in `src/config.ts`, so env handling lives in one place. `TRUST_PROXY` defaults to 1 in Lambda (UNVERIFIED hop count behind CloudFront; set the env var to correct it). Tests: `test/lambda.test.ts`. The bundle step is a separate ticket.
+- `src/lambda.ts` exports `handler` (function-URL events, `@fastify/aws-lambda`); `server.ts` stays for local dev. Both build the app through `buildAppFromEnv()` in `src/config.ts`, so env handling lives in one place. `TRUST_PROXY` defaults to 1 in Lambda (UNVERIFIED hop count behind CloudFront; set the env var to correct it). Tests: `test/lambda.test.ts`.
+- `pnpm --filter @yunakquiz/api bundle:lambda` builds `dist/lambda.zip` (`scripts/bundle-lambda.ts`): esbuild bundles `src/lambda.ts` and `@yunakquiz/core` into `lambda.mjs`; `@node-rs/argon2` stays outside the bundle, with its Linux arm64 glibc binary fetched from npm (needs network) into `node_modules/`. It prints the zip size and build time. `pnpm --filter @yunakquiz/api check:lambda` loads the unzipped bundle in a `linux/arm64` Docker container and hashes and verifies a password with the bundled binary. The handler is `lambda.handler`, the runtime Node.js 24 on arm64.
 - `POST /api/login` writes one EMF line to stdout per request (`logLoginMetrics` in `src/auth.ts`): metrics `LoginCount`, `LoginDurationMs`, no dimensions, `requestId` from the Lambda context. Never add the email, IP or cookie to it.
 
 ## Mail
