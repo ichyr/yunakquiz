@@ -153,7 +153,7 @@ export async function authRoutes(api: FastifyInstance, deps: AuthDeps) {
     return reply.code(204).send();
   });
 
-  api.post('/login', { config: perIp }, async (request, reply) => {
+  api.post('/login', { config: perIp, onResponse: logLoginMetrics }, async (request, reply) => {
     const body = loginInputSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid_input' });
     const { email, password } = body.data;
@@ -192,6 +192,36 @@ export async function authRoutes(api: FastifyInstance, deps: AuthDeps) {
     clearSessionCookie(reply);
     return reply.code(204).send();
   });
+}
+
+/**
+ * One CloudWatch Embedded Metric Format line per login request (ADR 0011, decision 22):
+ * two metrics, no dimensions. `requestId` is a plain property, so it is not a metric; it
+ * joins the line to Lambda's report line. Nothing from the request body or headers goes in.
+ */
+function logLoginMetrics(request: FastifyRequest, reply: FastifyReply, done: () => void) {
+  const lambda = (request as { awsLambda?: { context?: { awsRequestId?: string } } }).awsLambda;
+  process.stdout.write(
+    `${JSON.stringify({
+      _aws: {
+        Timestamp: Date.now(),
+        CloudWatchMetrics: [
+          {
+            Namespace: 'Yunakquiz',
+            Dimensions: [[]],
+            Metrics: [
+              { Name: 'LoginCount', Unit: 'Count' },
+              { Name: 'LoginDurationMs', Unit: 'Milliseconds' },
+            ],
+          },
+        ],
+      },
+      LoginCount: 1,
+      LoginDurationMs: reply.elapsedTime,
+      requestId: lambda?.context?.awsRequestId ?? request.id,
+    })}\n`,
+  );
+  done();
 }
 
 function tooManyRequests(reply: FastifyReply) {

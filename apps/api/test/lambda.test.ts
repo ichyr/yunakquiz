@@ -1,5 +1,5 @@
 import type { APIGatewayProxyEventV2, Context } from 'aws-lambda';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedTestAccount } from '../seed/test-account.ts';
 import { createHandler, handler, type LambdaHandler } from '../src/lambda.ts';
 import { csrfHeaders, strongPassword, testPeppers, uniqueEmail } from './app.ts';
@@ -60,9 +60,8 @@ function functionUrlEvent(
   };
 }
 
-const context = { callbackWaitsForEmptyEventLoop: false } as Context;
-const invoke = (h: LambdaHandler, event: APIGatewayProxyEventV2) =>
-  h(event, context) as Promise<{
+const invoke = (h: LambdaHandler, event: APIGatewayProxyEventV2, awsRequestId = 'req-test') =>
+  h(event, { callbackWaitsForEmptyEventLoop: false, awsRequestId } as Context) as Promise<{
     statusCode: number;
     body: string;
     headers: Record<string, string>;
@@ -130,5 +129,57 @@ describe('Lambda handler', () => {
     expect(await call('198.51.100.1')).toBe(200);
     expect(await call('198.51.100.2')).toBe(200);
     expect(await call('198.51.100.1')).toBe(429);
+  });
+
+  describe('login metrics', () => {
+    /** The EMF lines the handler wrote to stdout while `run` ran. */
+    async function emfLines(run: () => Promise<unknown>) {
+      const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      try {
+        await run();
+        return write.mock.calls
+          .map(([chunk]) => String(chunk))
+          .filter((line) => line.includes('_aws'))
+          .map((line) => JSON.parse(line));
+      } finally {
+        write.mockRestore();
+      }
+    }
+
+    it.each([
+      ['a successful login', true],
+      ['a failed login', false],
+    ])('writes one EMF line for %s, with no personal data', async (_name, succeeds) => {
+      const email = await seedAccount();
+      const password = succeeds ? strongPassword : 'Wrong-password-1!';
+      const event = functionUrlEvent('POST', '/api/login', {
+        headers: csrfHeaders,
+        body: { email, password },
+      });
+      const awsRequestId = crypto.randomUUID();
+      let response: Awaited<ReturnType<typeof invoke>> | undefined;
+      const lines = await emfLines(
+        async () => (response = await invoke(handler, event, awsRequestId)),
+      );
+
+      expect(response?.statusCode).toBe(succeeds ? 200 : 401);
+      expect(lines).toHaveLength(1);
+      const [line] = lines;
+      expect(line['_aws'].CloudWatchMetrics).toEqual([
+        {
+          Namespace: 'Yunakquiz',
+          Dimensions: [[]],
+          Metrics: [
+            { Name: 'LoginCount', Unit: 'Count' },
+            { Name: 'LoginDurationMs', Unit: 'Milliseconds' },
+          ],
+        },
+      ]);
+      expect(line.LoginCount).toBe(1);
+      expect(line.LoginDurationMs).toBeGreaterThan(0);
+      expect(line.requestId).toBe(awsRequestId);
+      const text = JSON.stringify(line);
+      for (const secret of [email, password, 'cookie']) expect(text).not.toContain(secret);
+    });
   });
 });
