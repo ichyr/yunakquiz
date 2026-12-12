@@ -45,7 +45,7 @@ flowchart LR
   gha -.->|"1 migrate, direct connection"| neon
   gha -.->|"2 sync web build,<br/>invalidate cache"| s3web
   gha -.->|"3 update function code"| api
-  gha -.->|"tofu plan and apply"| state
+  gha -.->|"tofu apply"| state
   gha -.->|"pg_dump"| backup
   ssm -.->|"read by OpenTofu at deploy,<br/>injected as Lambda env vars"| api
 ```
