@@ -53,8 +53,21 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      # The same values as deploy.yml, so the plan shows what a merge would apply.
+      TF_VAR_mail_from: ${{ secrets.MAIL_FROM }}
+      TF_VAR_owner_email: ${{ secrets.OWNER_EMAIL }}
+      TF_VAR_web_base_url: ${{ vars.WEB_BASE_URL }}
+      TF_VAR_manage_neon_project: ${{ vars.MANAGE_NEON_PROJECT || 'true' }}
     steps:
       - uses: actions/checkout@v5
+      # The plan hashes the Lambda zip, so build it first, before the job holds AWS credentials.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @yunakquiz/api bundle:lambda
       - uses: opentofu/setup-opentofu@v2
         with:
           tofu_version: 1.13.11
@@ -66,7 +79,7 @@ jobs:
       - run: tofu init -backend-config=backend.hcl
         working-directory: infra
       # -lock=false: a plan only reads state, so a pull request never holds the state lock.
-      - run: tofu plan -no-color -input=false -lock=false > "$RUNNER_TEMP/plan.txt"
+      - run: tofu plan -no-color -input=false -lock=false > "$RUNNER_TEMP/plan.txt" 2>&1
         working-directory: infra
       - name: Post the plan on the pull request
         if: always()
