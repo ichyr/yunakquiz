@@ -5,7 +5,7 @@ All AWS resources are OpenTofu code in `infra/` ([ADR 0013](adr/0013-infrastruct
 ## Layout
 
 - `infra/bootstrap/`: its own small stack. It creates the private, encrypted, versioned state bucket `yunakquiz-tfstate-<account id>`, with `prevent_destroy`, a TLS-only bucket policy and 90-day expiry for old state versions.
-- `infra/`: the main stack. State lives in that bucket (`use_lockfile`, no DynamoDB). It holds the web app resources (`web.tf`), the Neon project and the SSM secrets (see "Neon and secrets"); later tickets add more.
+- `infra/`: the main stack. State lives in that bucket (`use_lockfile`, no DynamoDB). It holds the web app resources (`web.tf`), the Neon project and the SSM secrets (see "Neon and secrets"), and monitoring (`monitoring.tf`, see "Monitoring"); later tickets add more.
 - Providers are pinned (`aws ~> 6.0`, `neon` exactly `0.19.0-beta.5`) and `.terraform.lock.hcl` is committed in both folders, with hashes for macOS and Linux, arm64 and amd64.
 
 ## First-time bootstrap
@@ -114,6 +114,30 @@ Use this if the beta provider misbehaves (plan errors, wrong region, drift).
 4. Provider setup still runs, so keep `NEON_API_KEY` set (any non-empty value works while no Neon resource exists; this is not verified, see below).
 
 Status: the fallback steps are written down but not yet tested once. Nobody has run them against a real Neon account.
+
+## Monitoring
+
+`infra/monitoring.tf` holds the alarms, one CloudWatch dashboard (`yunakquiz`) and two budgets. Thresholds are the starting values in [ADR 0011](adr/0011-api-runs-on-lambda.md#capacity-and-operating-signals).
+
+- **Alarms:** seven CloudWatch alarms notify the SNS email topic `yunakquiz-alerts`. ADR 0011's eighth, Lambda spend over $10 a month, is the budget `yunakquiz-lambda-spend`, which publishes to the same topic.
+- **Two topics:** CloudFront metrics exist only in `us-east-1`, so the 5xx alarm and a second `yunakquiz-alerts` topic live there.
+- **Budget:** `yunakquiz-monthly` emails the owner when the month's actual cost passes $5 and $10, with credits and refunds left out.
+
+Set the owner email before `plan` or `apply`. It is the variable `owner_email` and has no default; never commit the address. Put `TF_VAR_owner_email=<address>` in `infra/.env`, or export it. A pipeline that runs `plan` or `apply` must set it too.
+
+After the first apply:
+
+1. Confirm the subscription in both "AWS Notification - Subscription Confirmation" emails, one from `eu-central-1` and one from `us-east-1`. Until then nothing is delivered.
+2. Send a test alarm on each topic and check that both emails arrive. The alarm returns to `OK` by itself at its next evaluation.
+
+```
+aws cloudwatch set-alarm-state --region eu-central-1 --alarm-name yunakquiz-lambda-throttles \
+  --state-value ALARM --state-reason 'manual test'
+aws cloudwatch set-alarm-state --region us-east-1 --alarm-name yunakquiz-cloudfront-5xx \
+  --state-value ALARM --state-reason 'manual test'
+```
+
+UNVERIFIED until applied: that the SES metrics appear under `AWS/SES` with no dimensions, and that the database log filter matches the messages Neon really returns. With very little traffic, a few cold starts in an hour are enough to fire the cold-start alarm.
 
 ## Checks
 
