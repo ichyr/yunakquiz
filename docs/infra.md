@@ -81,6 +81,20 @@ curl -i "$URL/api/health" -H 'Cache-Control: no-cache' | grep -i x-cache   # "Mi
 
 Then log in through `$URL` and confirm the next request carries the cookie. UNVERIFIED: none of this has been applied. A known OAC limit: for `POST`/`PUT` through a Lambda origin, CloudFront signs with SigV4 and AWS documents that viewers must send an `x-amz-content-sha256` header holding the body's SHA-256. If a login `POST` fails with 403, that header (set by the web app's fetch) is the cause to check first.
 
+## Cleanup Lambda
+
+`infra/cleanup.tf` runs a second Lambda, `yunakquiz-cleanup`, once a day at 03:00 UTC on an EventBridge schedule. It deletes non-Admin Accounts that stayed unverified for 7 days (`apps/api/src/cleanup.ts`, the same code as `pnpm db:cleanup-unverified`) over one database connection. It ships in the API zip (handler `cleanup-lambda.handler`), gets only `NODE_ENV` and `DATABASE_URL`, and its role may only write its own logs, kept 30 days.
+
+Invoke it by hand after the apply. This deletes for real:
+
+```
+aws lambda invoke --function-name yunakquiz-cleanup --log-type Tail \
+  --query LogResult --output text /dev/stdout | base64 --decode
+aws logs tail /aws/lambda/yunakquiz-cleanup --since 1d   # also shows the scheduled runs
+```
+
+The log holds `Removed N unverified Account(s) older than 7 days`. UNVERIFIED: this has not been applied or invoked in AWS.
+
 ## Neon and secrets
 
 `infra/neon.tf` creates the Neon project `yunakquiz` in `aws-eu-central-1` (Free plan, `prevent_destroy`). `infra/secrets.tf` creates three SSM SecureString parameters (standard tier, AWS-managed key) under `/yunakquiz/production/`: `DATABASE_URL` (pooled, for the API), `DATABASE_URL_DIRECT` (for migrations) and `PASSWORD_PEPPERS`. See ADR 0012 and ADR 0014.

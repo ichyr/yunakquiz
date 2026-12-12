@@ -14,8 +14,11 @@ rmSync(out, { recursive: true, force: true });
 rmSync(zip, { force: true });
 
 await build({
-  entryPoints: [join(root, 'src/lambda.ts')],
-  outfile: join(out, 'lambda.mjs'),
+  // One zip, two functions: the API (`lambda.handler`) and the daily cleanup
+  // (`cleanup-lambda.handler`).
+  entryPoints: [join(root, 'src/lambda.ts'), join(root, 'src/cleanup-lambda.ts')],
+  outdir: out,
+  outExtension: { '.js': '.mjs' },
   bundle: true,
   platform: 'node',
   format: 'esm',
