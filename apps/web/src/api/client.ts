@@ -54,21 +54,34 @@ export function isSessionExpired(error: unknown): boolean {
 /** Mutating requests carry this header; the API refuses them without it (CSRF, ADR 0008). */
 const csrfHeaders = { 'X-Requested-With': 'yunakquiz' };
 
+/**
+ * CloudFront signs requests to the API's function URL and needs the viewer to send the body's
+ * SHA-256 on mutating requests (ADR 0011). `crypto.subtle` is missing on plain-http LAN addresses,
+ * where no CloudFront is involved either.
+ */
+async function payloadHashHeader(body: string) {
+  if (!globalThis.crypto?.subtle) return {};
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0'));
+  return { 'x-amz-content-sha256': hex.join('') };
+}
+
 export async function request(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<unknown> {
+  const payload = body === undefined ? undefined : JSON.stringify(body);
   const response = await fetch(`/api${path}`, {
     method,
     // The session cookie travels with every request.
     credentials: 'include',
     headers: {
       Accept: 'application/json',
-      ...(method !== 'GET' && csrfHeaders),
-      ...(body !== undefined && { 'Content-Type': 'application/json' }),
+      ...(method !== 'GET' && { ...csrfHeaders, ...(await payloadHashHeader(payload ?? '')) }),
+      ...(payload !== undefined && { 'Content-Type': 'application/json' }),
     },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
+    ...(payload !== undefined && { body: payload }),
   });
   const text = response.status === 204 ? '' : await response.text();
   const json: unknown = text ? safeJson(text) : undefined;

@@ -1,0 +1,90 @@
+name: deploy
+
+# Migrate, then deploy, then smoke test (issue #98, docs/infra.md "Deploy pipeline").
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Overlapping merges queue up; a running deploy is never cancelled.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Skipped until the repository variable DEPLOY_ROLE_ARN is set.
+  migrate:
+    if: vars.DEPLOY_ROLE_ARN != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node apps/api/src/db/migrate.ts
+        env:
+          NODE_ENV: production
+          # The direct (not pooled) Neon connection string.
+          DATABASE_URL: ${{ secrets.DATABASE_URL_DIRECT }}
+
+  deploy:
+    needs: migrate
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      TF_VAR_mail_from: ${{ secrets.MAIL_FROM }}
+      TF_VAR_owner_email: ${{ secrets.OWNER_EMAIL }}
+      TF_VAR_web_base_url: ${{ vars.WEB_BASE_URL }}
+      TF_VAR_manage_neon_project: ${{ vars.MANAGE_NEON_PROJECT || 'true' }}
+    steps:
+      # CI has no terraform.tfvars, so an unset value here would overwrite the live setting.
+      - name: Check the repository secrets and variables
+        run: test -n "$TF_VAR_mail_from" && test -n "$TF_VAR_web_base_url" && test -n "$TF_VAR_owner_email"
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @yunakquiz/api bundle:lambda
+      - run: pnpm build:web
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: eu-central-1
+      - run: tofu init -input=false -backend-config=backend.hcl
+        working-directory: infra
+      - run: tofu apply -input=false -auto-approve -lock-timeout=5m
+        working-directory: infra
+      - name: Upload the web app
+        run: |
+          BUCKET=$(tofu -chdir=infra output -raw web_bucket)
+          DIST=$(tofu -chdir=infra output -raw web_distribution_id)
+          aws s3 sync apps/web/dist "s3://$BUCKET" --delete --exclude index.html --cache-control "public,max-age=31536000,immutable"
+          aws s3 cp apps/web/dist/index.html "s3://$BUCKET/index.html" --cache-control "no-cache"
+          aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/index.html"
+      - name: Smoke test
+        env:
+          SMOKE_EMAIL: ${{ secrets.SMOKE_EMAIL }}
+          SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
+        run: |
+          WEB_URL=$(tofu -chdir=infra output -raw web_url)
+          FUNCTION_URL=$(tofu -chdir=infra output -raw api_function_url)
+          export WEB_URL FUNCTION_URL
+          node scripts/smoke.mjs
