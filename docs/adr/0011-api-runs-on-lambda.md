@@ -18,7 +18,7 @@ flowchart LR
     cf["CloudFront distribution<br/>one origin for web and API"]
     s3web[("S3 bucket<br/>web app static files<br/>private, CloudFront OAC")]
     api["Lambda: API<br/>whole Fastify app<br/>function URL, IAM auth via OAC"]
-    cleanup["Lambda: cleanup-unverified<br/>planned"]
+    cleanup["Lambda: cleanup-unverified"]
     eb["EventBridge schedule"]
     ses["SES<br/>verified sender address"]
     ssm["SSM Parameter Store<br/>SecureString secrets"]
@@ -39,8 +39,8 @@ flowchart LR
   api -->|"send mail, IAM role"| ses
   api --> logs
   logs --> alarms
-  eb -.-> cleanup
-  cleanup -.-> neon
+  eb --> cleanup
+  cleanup -->|"pool of 1"| neon
 
   gha -.->|"1 migrate, direct connection"| neon
   gha -.->|"2 sync web build,<br/>invalidate cache"| s3web

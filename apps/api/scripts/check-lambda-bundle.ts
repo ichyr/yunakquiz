@@ -13,6 +13,8 @@ const { hash, verify } = require('@node-rs/argon2');
 (async () => {
   const mod = await import('/var/task/lambda.mjs');
   if (typeof mod.handler !== 'function') throw new Error('bundle exports no handler');
+  const cleanup = await import('/var/task/cleanup-lambda.mjs');
+  if (typeof cleanup.handler !== 'function') throw new Error('bundle exports no cleanup handler');
   const h = await hash('correct horse');
   if (!(await verify(h, 'correct horse')) || (await verify(h, 'wrong'))) throw new Error('argon2 verify failed');
   console.log('arm64 bundle ok:', process.arch, h.slice(0, 20));
