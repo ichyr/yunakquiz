@@ -26,12 +26,6 @@ locals {
   topic_arns         = [for r in local.monitoring_regions : "arn:aws:sns:${r}:${local.account_id}:yunakquiz-alerts"]
   dashboard_arn      = "arn:aws:cloudwatch::${local.account_id}:dashboard/yunakquiz"
   budget_arns        = "arn:aws:budgets::${local.account_id}:budget/yunakquiz-*"
-
-  ci_subjects = {
-    # Only jobs in the `production` environment, which GitHub restricts to the main branch.
-    deploy = "${var.github_oidc_subject}:environment:production"
-    plan   = "${var.github_oidc_subject}:pull_request"
-  }
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -40,8 +34,6 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 data "aws_iam_policy_document" "ci_assume" {
-  for_each = local.ci_subjects
-
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
@@ -59,16 +51,16 @@ data "aws_iam_policy_document" "ci_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = [each.value]
+      # Only jobs in the `production` environment, which GitHub restricts to the main branch.
+      # No role trusts pull requests: a branch must not reach the state or the secrets.
+      values = ["${var.github_oidc_subject}:environment:production"]
     }
   }
 }
 
 resource "aws_iam_role" "ci" {
-  for_each = local.ci_subjects
-
-  name               = "yunakquiz-ci-${each.key}"
-  assume_role_policy = data.aws_iam_policy_document.ci_assume[each.key].json
+  name               = "yunakquiz-ci-deploy"
+  assume_role_policy = data.aws_iam_policy_document.ci_assume.json
 }
 
 # The most a role created by the deploy role may ever do, whatever its own policy says.
@@ -89,9 +81,9 @@ resource "aws_iam_policy" "lambda_boundary" {
   policy = data.aws_iam_policy_document.lambda_boundary.json
 }
 
-# Read-only: enough for `tofu plan -lock=false` on a pull request. It reads the state and the
-# secret parameters, both of which hold secrets (ADR 0012).
-data "aws_iam_policy_document" "ci_plan" {
+# The reads a plan needs. They include the state and the secret parameters, both of which hold
+# secrets (ADR 0012).
+data "aws_iam_policy_document" "ci_read" {
   statement {
     sid       = "ListState"
     actions   = ["s3:ListBucket"]
@@ -168,9 +160,9 @@ data "aws_iam_policy_document" "ci_plan" {
   }
 }
 
-# What `tofu apply` of the main stack and the web upload need, on top of the plan permissions.
+# What `tofu apply` of the main stack and the web upload need, on top of the reads.
 data "aws_iam_policy_document" "ci_deploy" {
-  source_policy_documents = [data.aws_iam_policy_document.ci_plan.json]
+  source_policy_documents = [data.aws_iam_policy_document.ci_read.json]
 
   statement {
     sid       = "WriteState"
@@ -317,14 +309,8 @@ data "aws_iam_policy_document" "ci_deploy" {
   }
 }
 
-resource "aws_iam_role_policy" "ci_plan" {
-  name   = "yunakquiz-ci-plan"
-  role   = aws_iam_role.ci["plan"].id
-  policy = data.aws_iam_policy_document.ci_plan.json
-}
-
 resource "aws_iam_role_policy" "ci_deploy" {
   name   = "yunakquiz-ci-deploy"
-  role   = aws_iam_role.ci["deploy"].id
+  role   = aws_iam_role.ci.id
   policy = data.aws_iam_policy_document.ci_deploy.json
 }

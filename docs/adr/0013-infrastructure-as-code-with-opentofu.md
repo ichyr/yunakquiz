@@ -22,7 +22,7 @@ We do not write unit-style tests for the OpenTofu code. A test that applies real
 
 - `tofu fmt -check` and `tofu validate` on every pull request.
 - A lint and security scan: `tflint` and `trivy config` (the successor of `tfsec`). They flag public buckets, missing encryption and wide IAM permissions.
-- `tofu plan` on every pull request, with the output posted for review. Reading it is the main safeguard.
+- `tofu plan` on a laptop before an `infra/` change is merged. Reading it is the main safeguard. Pull requests run no plan: it needs a role that reads the state and the secrets, any branch could use that role, and the posted output would be public.
 - Apply only from `main`, through the OIDC role, one run at a time (the same CI queue as the migrate job).
 - A smoke test after each deploy: `/api/health` and the web app through CloudFront, checking the status, the cookie and the custom header.
 - `.terraform.lock.hcl` committed and provider versions pinned, which matters for the beta Neon provider.

@@ -90,14 +90,9 @@ The `deploy` workflow runs on every merge to `main` (issue #98, [migrations spec
 
 Runs share the concurrency group `deploy` and a running one is never cancelled. GitHub keeps only one run waiting: a newer merge replaces the waiting run, and deploys both changes. The deploy does not wait for the `ci` workflow. A failed smoke test reports the broken release; it does not roll back.
 
-AWS access is through OIDC, with no stored keys. `infra/bootstrap/ci.tf` creates two roles:
+AWS access is through OIDC, with no stored keys. `infra/bootstrap/ci.tf` creates one role, `yunakquiz-ci-deploy`, which only jobs in the GitHub environment `production` can assume. It applies the main stack and uploads the web app.
 
-| Role                  | Who can assume it                              | What it can do                                                            |
-| --------------------- | ---------------------------------------------- | ------------------------------------------------------------------------- |
-| `yunakquiz-ci-deploy` | jobs in the GitHub environment `production`    | apply the main stack and upload the web app                               |
-| `yunakquiz-ci-plan`   | pull request jobs of this repository (no fork) | read only, for `tofu plan`; this includes the state and secret parameters |
-
-Because the plan role can read secrets, anyone who can push a branch to the repository can read them.
+No pull request job gets AWS access or a secret: a role that can run `tofu plan` can also read the state and the secret parameters, and the repository and its plan comments are public. Run `tofu plan` on your laptop before you merge an `infra/` change.
 
 The deploy role can only write the Lambda role while it carries the `yunakquiz-lambda-boundary` policy, so it cannot grant more than logs and mail. A change that adds a new kind of resource, or a new Lambda permission, to the main stack first needs `ci.tf` extended and the bootstrap applied again.
 
@@ -112,17 +107,16 @@ Do these once, in order. Until `DEPLOY_ROLE_ARN` is set, the `deploy` workflow i
 
 | Kind               | Name                  | Value                                                                  |
 | ------------------ | --------------------- | ---------------------------------------------------------------------- |
-| Repository secret  | `NEON_API_KEY`        | Neon API key                                                           |
+| Environment secret | `NEON_API_KEY`        | Neon API key                                                           |
 | Environment secret | `DATABASE_URL_DIRECT` | the same string as the SSM parameter; update both when it rotates      |
 | Environment secret | `SMOKE_EMAIL`         | address of the smoke test Account                                      |
 | Environment secret | `SMOKE_PASSWORD`      | its password                                                           |
-| Repository secret  | `OWNER_EMAIL`         | address for alarm and budget emails (`owner_email`)                    |
-| Repository secret  | `MAIL_FROM`           | verified SES sender                                                    |
+| Environment secret | `OWNER_EMAIL`         | address for alarm and budget emails (`owner_email`)                    |
+| Environment secret | `MAIL_FROM`           | verified SES sender                                                    |
 | Variable           | `WEB_BASE_URL`        | `tofu output -raw web_url`, or the custom domain                       |
-| Variable           | `PLAN_ROLE_ARN`       | `tofu -chdir=infra/bootstrap output -raw ci_plan_role_arn`             |
 | Variable           | `DEPLOY_ROLE_ARN`     | `tofu -chdir=infra/bootstrap output -raw ci_deploy_role_arn`, set last |
 
-Set the variable `MANAGE_NEON_PROJECT` to `false` as well if you use the Neon fallback. CI does not read your `terraform.tfvars`. The addresses are secrets because the repository, its logs and the plan comment are public; `owner_email` and `mail_from` are also `sensitive`, so `tofu plan` hides them.
+Set the variable `MANAGE_NEON_PROJECT` to `false` as well if you use the Neon fallback. CI does not read your `terraform.tfvars`. Add every secret to the `production` environment, none to the repository, so that only `main` can read them. The addresses are secrets because the repository and its logs are public; `owner_email` and `mail_from` are also `sensitive`, so `tofu plan` hides them.
 
 5. Run the `deploy` workflow by hand (Actions, Run workflow). The first run fails at the login check, because the smoke test Account does not exist yet. Register it on the deployed site with an address you can read (in the SES sandbox it must be a verified one), open the verification link, then re-run the failed job. Use an ordinary Account, never an Admin.
 
