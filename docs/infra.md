@@ -4,7 +4,7 @@ All AWS resources are OpenTofu code in `infra/` ([ADR 0013](adr/0013-infrastruct
 
 ## Layout
 
-- `infra/bootstrap/`: its own small stack. It creates the private, encrypted, versioned state bucket `yunakquiz-tfstate-<account id>`, with `prevent_destroy`, a TLS-only bucket policy and 90-day expiry for old state versions. It also creates what GitHub Actions needs (`ci.tf`, see "Deploy pipeline"). Only a person applies it.
+- `infra/bootstrap/`: its own small stack. It creates the private, encrypted, versioned state bucket `yunakquiz-tfstate-<account id>`, with `prevent_destroy`, a TLS-only bucket policy and 90-day expiry for old state versions. It also creates what GitHub Actions needs (`ci.tf`, see "Deploy pipeline") and the backup bucket (`backup.tf`, see "Database backups"). Only a person applies it.
 - `infra/`: the main stack. State lives in that bucket (`use_lockfile`, no DynamoDB). It holds the web app resources (`web.tf`), the Neon project and the SSM secrets (see "Neon and secrets"), and monitoring (`monitoring.tf`, see "Monitoring"); later tickets add more.
 - Providers are pinned (`aws ~> 6.0`, `neon` exactly `0.19.0-beta.5`) and `.terraform.lock.hcl` is committed in both folders, with hashes for macOS and Linux, arm64 and amd64.
 
@@ -122,6 +122,45 @@ Set the variable `MANAGE_NEON_PROJECT` to `false` as well if you use the Neon fa
 
 To run the smoke test from a laptop, set `WEB_URL`, `FUNCTION_URL`, `SMOKE_EMAIL` and `SMOKE_PASSWORD`, then `node scripts/smoke.mjs`.
 
+## Database backups
+
+The `backup` workflow runs `pg_dump` against `DATABASE_URL_DIRECT` every Sunday at 02:17 UTC and uploads the archive to the private bucket `yunakquiz-backup-<account id>` ([ADR 0014](adr/0014-database-is-neon-free-for-the-mvp.md)). Run it by hand (Actions, backup, Run workflow) before a risky migration.
+
+`infra/bootstrap/backup.tf` holds the bucket: all public access blocked, TLS only, encrypted (SSE-S3), `prevent_destroy`. Every dump overwrites the key `yunakquiz.dump`. The bucket is versioned, and a lifecycle rule keeps the current version and the 7 before it, so the last 8 dumps. S3 applies the rule about once a day, so a ninth version can stay for a day or two. A run by hand counts as one of the 8.
+
+The deploy role can only upload. It cannot read, delete or reconfigure the dumps, so you restore with your admin login. The dump holds all personal data ([data-governance.md](data-governance.md)): it never goes into a log or a GitHub artifact, and you delete your local copy after a restore.
+
+To set it up, apply the bootstrap again (see step 1 of "Set up the pipeline"), then run the workflow once by hand. It uses the settings of the deploy pipeline and needs no new ones.
+
+Watch for two things. GitHub emails a failed scheduled run to one person only, and there is no alarm for a missing dump. GitHub also disables scheduled workflows in a public repository after 60 days without activity. Check the date of the newest version now and then.
+
+When you raise `neon_pg_version`, raise `PG_IMAGE` in the workflow to the same major version: `pg_dump` refuses a newer server.
+
+### Restore a dump
+
+Restore into a scratch database first. From the repo root:
+
+```
+export AWS_PROFILE=yunakquiz
+BUCKET=yunakquiz-backup-$(aws sts get-caller-identity --query Account --output text)
+aws s3api list-object-versions --bucket "$BUCKET" --prefix yunakquiz.dump \
+  --query 'Versions[].[LastModified,VersionId,Size]' --output text
+aws s3api get-object --bucket "$BUCKET" --key yunakquiz.dump --version-id <version id> restore.dump
+
+pnpm db:up
+docker compose exec -T postgres createdb -U yunakquiz restore_scratch
+docker compose exec -T postgres pg_restore -U yunakquiz -d restore_scratch \
+  --no-owner --no-acl --exit-on-error < restore.dump
+docker compose exec -T postgres psql -U yunakquiz -d restore_scratch -c '\dt' -c 'SELECT count(*) FROM users'
+
+docker compose exec -T postgres dropdb -U yunakquiz restore_scratch
+rm restore.dump
+```
+
+To recover production, run `pg_restore` with the same flags against an empty database, over its direct connection string. Create that database with the ICU locale `uk-UA`, as the local one is: a dump does not carry the locale.
+
+Status: tried once on a laptop, with a Postgres 17 scratch database holding the repo's migrations and a few rows, dumped with the workflow's command and restored into the local Postgres 18. **UNTRIED:** the workflow itself, the bucket, and a restore of a real dump from S3 or from Neon.
+
 ## Cleanup Lambda
 
 `infra/cleanup.tf` runs a second Lambda, `yunakquiz-cleanup`, once a day at 03:00 UTC on an EventBridge schedule. It deletes non-Admin Accounts that stayed unverified for 7 days (`apps/api/src/cleanup.ts`, the same code as `pnpm db:cleanup-unverified`) over one database connection. It ships in the API zip (handler `cleanup-lambda.handler`), gets only `NODE_ENV` and `DATABASE_URL`, and its role may only write its own logs, kept 30 days.
@@ -206,7 +245,7 @@ cd infra/bootstrap && tofu init -backend=false && tofu validate
 
 Production holds real user data, including data about children (see [data-governance.md](data-governance.md)). These items are accepted for the local and test stages and must be closed first. The full launch checklist is tracked in [#103](https://github.com/ichyr/yunakquiz/issues/103); the KMS item is listed there too.
 
-- [ ] **Encrypt the state bucket with a customer-managed KMS key (trivy AWS-0132).** The bucket uses SSE-S3 today. State holds secrets (ADR 0012), so move `aws_s3_bucket_server_side_encryption_configuration` to `aws:kms` with a key that has a rotation policy and a key policy limited to the infra role. Create the key in `infra/bootstrap` before the bucket's encryption changes, and plan for about $1 a month. Then delete `AWS-0132` from `infra/.trivyignore`.
-- [ ] Decide on access logging for the state bucket (trivy AWS-0089), for example CloudTrail data events, or keep the exception with a reason.
+- [ ] **Encrypt the state bucket with a customer-managed KMS key (trivy AWS-0132).** The bucket uses SSE-S3 today. State holds secrets (ADR 0012), so move `aws_s3_bucket_server_side_encryption_configuration` to `aws:kms` with a key that has a rotation policy and a key policy limited to the infra role. Create the key in `infra/bootstrap` before the bucket's encryption changes, and plan for about $1 a month. Do the same for the backup bucket, whose dumps hold all personal data; restores then also need `kms:Decrypt`, and the deploy role needs `kms:GenerateDataKey` and `kms:Decrypt` to upload. Then delete `AWS-0132` from `infra/.trivyignore`.
+- [ ] Decide on access logging for the state and backup buckets (trivy AWS-0089), for example CloudTrail data events, or keep the exception with a reason.
 
 `trivy config infra --ignorefile infra/.trivyignore` must report no findings once the first item is closed.
