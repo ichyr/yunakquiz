@@ -4,7 +4,7 @@ All AWS resources are OpenTofu code in `infra/` ([ADR 0013](adr/0013-infrastruct
 
 ## Layout
 
-- `infra/bootstrap/`: its own small stack. It creates the private, encrypted, versioned state bucket `yunakquiz-tfstate-<account id>`, with `prevent_destroy`, a TLS-only bucket policy and 90-day expiry for old state versions.
+- `infra/bootstrap/`: its own small stack. It creates the private, encrypted, versioned state bucket `yunakquiz-tfstate-<account id>`, with `prevent_destroy`, a TLS-only bucket policy and 90-day expiry for old state versions. It also creates what GitHub Actions needs (`ci.tf`, see "Deploy pipeline"). Only a person applies it.
 - `infra/`: the main stack. State lives in that bucket (`use_lockfile`, no DynamoDB). It holds the web app resources (`web.tf`), the Neon project and the SSM secrets (see "Neon and secrets"), and monitoring (`monitoring.tf`, see "Monitoring"); later tickets add more.
 - Providers are pinned (`aws ~> 6.0`, `neon` exactly `0.19.0-beta.5`) and `.terraform.lock.hcl` is committed in both folders, with hashes for macOS and Linux, arm64 and amd64.
 
@@ -79,7 +79,54 @@ curl -i "$FN"                      # 403, the function URL refuses unsigned call
 curl -i "$URL/api/health" -H 'Cache-Control: no-cache' | grep -i x-cache   # "Miss from cloudfront", never "Hit"
 ```
 
-Then log in through `$URL` and confirm the next request carries the cookie. UNVERIFIED: none of this has been applied. A known OAC limit: for `POST`/`PUT` through a Lambda origin, CloudFront signs with SigV4 and AWS documents that viewers must send an `x-amz-content-sha256` header holding the body's SHA-256. If a login `POST` fails with 403, that header (set by the web app's fetch) is the cause to check first.
+Then log in through `$URL` and confirm the next request carries the cookie. UNVERIFIED: none of this has been applied. A known OAC limit: for `POST`/`PUT` through a Lambda origin, AWS requires viewers to send an `x-amz-content-sha256` header holding the body's SHA-256. The web app (`apps/web/src/api/client.ts`) and the smoke test send it on every mutating request. A hand-made `curl -X POST` needs it too, or it gets 403.
+
+## Deploy pipeline
+
+The `deploy` workflow runs on every merge to `main` (issue #98, [migrations spec](migrations-deploy-spec.md)):
+
+1. `migrate`: runs `apps/api/src/db/migrate.ts` against `DATABASE_URL_DIRECT`, without the API's statement timeout. If it fails, nothing else runs.
+2. `deploy`: builds the zip and the web app, runs `tofu apply`, uploads the web app, then runs `scripts/smoke.mjs`.
+
+Runs share the concurrency group `deploy` and a running one is never cancelled. GitHub keeps only one run waiting: a newer merge replaces the waiting run, and deploys both changes. The deploy does not wait for the `ci` workflow. A failed smoke test reports the broken release; it does not roll back.
+
+AWS access is through OIDC, with no stored keys. `infra/bootstrap/ci.tf` creates two roles:
+
+| Role                  | Who can assume it                              | What it can do                                                            |
+| --------------------- | ---------------------------------------------- | ------------------------------------------------------------------------- |
+| `yunakquiz-ci-deploy` | jobs in the GitHub environment `production`    | apply the main stack and upload the web app                               |
+| `yunakquiz-ci-plan`   | pull request jobs of this repository (no fork) | read only, for `tofu plan`; this includes the state and secret parameters |
+
+Because the plan role can read secrets, anyone who can push a branch to the repository can read them.
+
+The deploy role can only write the Lambda role while it carries the `yunakquiz-lambda-boundary` policy, so it cannot grant more than logs and mail. A change that adds a new kind of resource, or a new Lambda permission, to the main stack first needs `ci.tf` extended and the bootstrap applied again.
+
+### Set up the pipeline
+
+Do these once, in order. Until `DEPLOY_ROLE_ARN` is set, the `deploy` workflow is skipped.
+
+1. Run the bootstrap (see "First-time bootstrap") and commit `infra/backend.hcl` and `infra/bootstrap/backend.tf`. If you ran it before `ci.tf` existed, apply the bootstrap again: `cd infra/bootstrap && TF_CLI_ARGS_init= tofu init && tofu plan -out=plan.tfplan && tofu apply plan.tfplan`.
+2. Build the zip, export `NEON_API_KEY` and `TF_VAR_owner_email`, apply the main stack from your laptop, set the secrets, then apply again so the Lambda gets them (see the sections above and below).
+3. In GitHub, Settings, Environments: create `production` and limit its deployment branches to `main`. This limit is what keeps other branches away from the deploy role.
+4. Add the settings:
+
+| Kind               | Name                  | Value                                                                  |
+| ------------------ | --------------------- | ---------------------------------------------------------------------- |
+| Repository secret  | `NEON_API_KEY`        | Neon API key                                                           |
+| Environment secret | `DATABASE_URL_DIRECT` | the same string as the SSM parameter; update both when it rotates      |
+| Environment secret | `SMOKE_EMAIL`         | address of the smoke test Account                                      |
+| Environment secret | `SMOKE_PASSWORD`      | its password                                                           |
+| Repository secret  | `OWNER_EMAIL`         | address for alarm and budget emails (`owner_email`)                    |
+| Repository secret  | `MAIL_FROM`           | verified SES sender                                                    |
+| Variable           | `WEB_BASE_URL`        | `tofu output -raw web_url`, or the custom domain                       |
+| Variable           | `PLAN_ROLE_ARN`       | `tofu -chdir=infra/bootstrap output -raw ci_plan_role_arn`             |
+| Variable           | `DEPLOY_ROLE_ARN`     | `tofu -chdir=infra/bootstrap output -raw ci_deploy_role_arn`, set last |
+
+Set the variable `MANAGE_NEON_PROJECT` to `false` as well if you use the Neon fallback. CI does not read your `terraform.tfvars`. The addresses are secrets because the repository, its logs and the plan comment are public; `owner_email` and `mail_from` are also `sensitive`, so `tofu plan` hides them.
+
+5. Run the `deploy` workflow by hand (Actions, Run workflow). The first run fails at the login check, because the smoke test Account does not exist yet. Register it on the deployed site with an address you can read (in the SES sandbox it must be a verified one), open the verification link, then re-run the failed job. Use an ordinary Account, never an Admin.
+
+To run the smoke test from a laptop, set `WEB_URL`, `FUNCTION_URL`, `SMOKE_EMAIL` and `SMOKE_PASSWORD`, then `node scripts/smoke.mjs`.
 
 ## Neon and secrets
 

@@ -6,6 +6,7 @@
 variable "owner_email" {
   description = "Address that gets alarm and budget emails. No default on purpose: set TF_VAR_owner_email, never commit the address."
   type        = string
+  sensitive   = true
 
   validation {
     condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.owner_email))

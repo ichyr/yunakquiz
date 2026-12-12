@@ -298,7 +298,7 @@ pause "Account id $ACCOUNT_ID, bucket will be $STATE_BUCKET. Press Enter."
 stage "Create the state bucket"
 say "First apply uses local state, because the bucket does not exist yet."
 (cd "$INFRA/bootstrap" && tofu init -input=false && tofu plan -input=false -out=bootstrap.tfplan)
-note "Read the plan above: it should create one bucket and its settings, and nothing else."
+note "Read the plan above: it should create the state bucket with its settings and the GitHub OIDC provider, CI roles and Lambda permissions boundary, and nothing else."
 if ! confirm "Apply this plan?"; then
   say "Stopped before apply. Re-run the wizard when ready."
   exit 1
@@ -308,15 +308,15 @@ step "Check: S3 console shows $STATE_BUCKET, Block all public access = On, Bucke
 open_url "https://s3.console.aws.amazon.com/s3/buckets/$STATE_BUCKET?region=$REGION"
 pause "Bucket looks right? Press Enter."
 
-stage "Move state into the bucket and plan the main stack"
+stage "Move state into the bucket and check the main stack"
 say "This keeps the bootstrap state next to everything else, so it is not lost with this laptop."
 sed -e "s|^\( *bucket *= *\)\"BUCKET\"|\1\"$STATE_BUCKET\"|" \
     -e "s|^\( *region *= *\)\"REGION\"|\1\"$REGION\"|" \
   "$INFRA/bootstrap/backend.s3.tf.example" > "$INFRA/bootstrap/backend.tf"
 (cd "$INFRA/bootstrap" && tofu init -migrate-state -force-copy -input=false)
 printf 'bucket = "%s"\nregion = "%s"\n' "$STATE_BUCKET" "$REGION" > "$INFRA/backend.hcl"
-(cd "$INFRA" && tofu init -backend-config=backend.hcl -input=false && tofu validate && tofu plan -input=false)
-say "Check: the plan says  No changes  (the main stack has no resources yet) and  tofu validate  passed."
+(cd "$INFRA" && tofu init -backend-config=backend.hcl -input=false && tofu validate)
+say "Check:  tofu validate  passed. The first plan of the main stack needs the Lambda zip and a Neon key: docs/infra.md."
 SKIPPED+=("Commit infra/bootstrap/backend.tf and infra/backend.hcl (git add them; neither holds a secret)")
 note "Deleting the bucket is blocked by prevent_destroy: a plan that removes it fails."
 # ──────────────────────────────────────────────────────────────────────────

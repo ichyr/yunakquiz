@@ -13,6 +13,7 @@ variable "mail_from" {
   description = "Verified SES sender address (MAIL_FROM). The default is a placeholder: set a verified address before real mail is needed."
   type        = string
   default     = "noreply@example.com"
+  sensitive   = true
 }
 
 variable "web_base_url" {
@@ -44,6 +45,10 @@ data "aws_iam_policy_document" "lambda_assume" {
 resource "aws_iam_role" "api" {
   name               = "yunakquiz-api"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+
+  # Created by infra/bootstrap. The CI deploy role may only write roles that carry it, so a new
+  # permission below also needs adding there.
+  permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/yunakquiz-lambda-boundary"
 }
 
 data "aws_iam_policy_document" "api" {
