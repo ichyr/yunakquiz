@@ -31,3 +31,8 @@ AWS-0017
 # API function has no X-Ray tracing. Metrics, alarms and the request id in logs cover debugging
 # (ADR 0011); tracing adds cost and no decision depends on it.
 AWS-0066
+
+# Alert topics (infra/monitoring.tf) are not encrypted. CloudWatch cannot publish to a topic that uses
+# the AWS managed key alias/aws/sns, and a customer-managed key costs about $1 a month. Messages hold
+# alarm names and metric values, no user data.
+AWS-0095
