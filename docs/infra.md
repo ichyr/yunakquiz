@@ -142,6 +142,16 @@ The log holds `Removed N unverified Account(s) older than 7 days`. UNVERIFIED: t
 
 The Neon provider (`neondatabase/neon`, beta, pinned to exactly `0.19.0-beta.5`; only pre-releases exist) does not expose the role password. So OpenTofu creates each parameter with the placeholder `REPLACE_ME` and ignores later changes to its value (`ignore_changes = [value]`). You set the real values once. Secret values never go in `.tf` files or `.tfvars`.
 
+### Create the database
+
+The first migration fails unless the database uses the ICU provider with the `uk-UA` locale, which sorts the lists. A locale cannot be changed later, and the database that OpenTofu creates (`yunakquiz`) does not have it. So create a second one, once, in the Neon console's SQL Editor:
+
+```sql
+CREATE DATABASE yunakquiz_uk WITH TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'uk-UA';
+```
+
+Use `yunakquiz_uk` as `<db>` in the connection strings below. Leave the `yunakquiz` database empty. UNVERIFIED: not yet run against Neon.
+
 ### Set the secrets
 
 1. Export a Neon API key for the provider: `export NEON_API_KEY=...` (Neon console, Account settings, API keys). It is never stored in the repo.
@@ -163,7 +173,7 @@ aws ssm put-parameter --overwrite --type SecureString --name /yunakquiz/producti
 
 Use this if the beta provider misbehaves (plan errors, wrong region, drift).
 
-1. In the Neon console, create a project in `AWS Europe (Frankfurt)` (`aws-eu-central-1`) with a database and an owner role.
+1. In the Neon console, create a project in `AWS Europe (Frankfurt)` (`aws-eu-central-1`) with an owner role, then create the database as in "Create the database".
 2. In `infra/terraform.tfvars` (not committed) or on the command line, set `manage_neon_project = false`. If the project was already created by OpenTofu, first run `tofu state rm 'neon_project.main[0]'` so OpenTofu does not try to destroy it (`prevent_destroy` would fail the plan otherwise).
 3. Copy the pooled and direct connection strings from the console, change `sslmode=require` to `sslmode=verify-full`, and store them with the `put-parameter` commands above.
 4. Provider setup still runs, so keep `NEON_API_KEY` set (any non-empty value works while no Neon resource exists; this is not verified, see below).
