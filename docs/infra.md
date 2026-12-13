@@ -202,6 +202,8 @@ aws cloudwatch set-alarm-state --region us-east-1 --alarm-name yunakquiz-cloudfr
   --state-value ALARM --state-reason 'manual test'
 ```
 
+Before launch, run the [login load test](load-test.md) against the deployed stack.
+
 UNVERIFIED until applied: that the SES metrics appear under `AWS/SES` with no dimensions, and that the database log filter matches the messages Neon really returns. With very little traffic, a few cold starts in an hour are enough to fire the cold-start alarm.
 
 ## Checks
