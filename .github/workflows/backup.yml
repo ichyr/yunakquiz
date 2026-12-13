@@ -1,0 +1,46 @@
+name: backup
+
+# Weekly pg_dump of the database to the private backup bucket (issue #100, ADR 0014,
+# docs/infra.md "Database backups"). The repository and its logs are public and the dump holds
+# personal data: it goes to S3 only, never into a log or an artifact.
+on:
+  schedule:
+    - cron: '17 2 * * 0' # Sundays, 02:17 UTC
+  workflow_dispatch: # also the manual recovery point before a risky migration
+
+permissions: {}
+
+jobs:
+  # Skipped until the repository variable DEPLOY_ROLE_ARN is set.
+  backup:
+    if: vars.DEPLOY_ROLE_ARN != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+    steps:
+      - name: Dump the database
+        env:
+          # The direct (not pooled) Neon connection string.
+          DATABASE_URL: ${{ secrets.DATABASE_URL_DIRECT }}
+          # pg_dump must not be older than the server: keep the major version equal to
+          # neon_pg_version in infra/variables.tf.
+          PG_IMAGE: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+        run: |
+          test -n "$DATABASE_URL"
+          # pg_dump errors name the host, which the secret's own masking does not cover.
+          HOST=${DATABASE_URL#*@}
+          echo "::add-mask::${HOST%%/*}"
+          docker run --rm -e DATABASE_URL -e PGSSLROOTCERT=system "$PG_IMAGE" \
+            sh -c 'exec pg_dump --format=custom "$DATABASE_URL"' > "$RUNNER_TEMP/yunakquiz.dump"
+          # Read the whole archive back, so a damaged dump is never uploaded.
+          docker run --rm -i "$PG_IMAGE" pg_restore --file=/dev/null < "$RUNNER_TEMP/yunakquiz.dump"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          aws-region: eu-central-1
+      # One key in a versioned bucket: S3 itself keeps the newest 8 versions (infra/bootstrap/backup.tf).
+      - name: Upload the dump
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          aws s3 cp "$RUNNER_TEMP/yunakquiz.dump" "s3://yunakquiz-backup-$ACCOUNT/yunakquiz.dump" --only-show-errors

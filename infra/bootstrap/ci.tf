@@ -1,7 +1,7 @@
 # GitHub Actions access to AWS through OIDC, so no keys are stored in GitHub (issue #98, ADR 0013).
 #
 # These live in the bootstrap stack, which only a person applies: the deploy role cannot change its
-# own permissions. When the main stack gains a new kind of resource, add it to the roles here first.
+# own permissions. The same role uploads the weekly dump (backup.tf). When the main stack gains a new kind of resource, add it to the roles here first.
 
 variable "github_oidc_subject" {
   description = "Subject prefix of this repository's GitHub OIDC tokens. The repository uses immutable subjects (names with numeric ids): `gh api repos/ichyr/yunakquiz/actions/oidc/customization/sub`."
@@ -168,6 +168,13 @@ data "aws_iam_policy_document" "ci_deploy" {
     sid       = "WriteState"
     actions   = ["s3:PutObject"]
     resources = [local.main_state_arn, "${local.main_state_arn}.tflock"]
+  }
+
+  # The `backup` workflow (backup.tf). Upload only: no read, delete or bucket settings.
+  statement {
+    sid       = "UploadBackup"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.backup.arn}/yunakquiz.dump"]
   }
 
   statement {
