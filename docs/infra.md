@@ -83,12 +83,12 @@ Then log in through `$URL` and confirm the next request carries the cookie. UNVE
 
 ## Deploy pipeline
 
-The `deploy` workflow runs on every merge to `main` (issue #98, [migrations spec](migrations-deploy-spec.md)):
+The `deploy` workflow runs only when you start it (Actions, `deploy`, Run workflow, branch `main`). A merge deploys nothing. It ships whatever is on `main` then (issue #98, [migrations spec](migrations-deploy-spec.md)):
 
 1. `migrate`: runs `apps/api/src/db/migrate.ts` against `DATABASE_URL_DIRECT`, without the API's statement timeout. If it fails, nothing else runs.
 2. `deploy`: builds the zip and the web app, runs `tofu apply`, uploads the web app, then runs `scripts/smoke.mjs`.
 
-Runs share the concurrency group `deploy` and a running one is never cancelled. GitHub keeps only one run waiting: a newer merge replaces the waiting run, and deploys both changes. The deploy does not wait for the `ci` workflow. A failed smoke test reports the broken release; it does not roll back.
+Runs share the concurrency group `deploy` and a running one is never cancelled. GitHub keeps only one run waiting: a newer one replaces it. The deploy does not wait for the `ci` workflow. A failed smoke test reports the broken release; it does not roll back.
 
 AWS access is through OIDC, with no stored keys. `infra/bootstrap/ci.tf` creates one role, `yunakquiz-ci-deploy`, which only jobs in the GitHub environment `production` can assume. It applies the main stack and uploads the web app.
 
@@ -98,11 +98,11 @@ The deploy role can only write the Lambda role while it carries the `yunakquiz-l
 
 ### Set up the pipeline
 
-Do these once, in order. Until `DEPLOY_ROLE_ARN` is set, the `deploy` workflow is skipped.
+Do these once, in order. Until `DEPLOY_ROLE_ARN` is set, the jobs of the `deploy` workflow are skipped.
 
 1. Run the bootstrap (see "First-time bootstrap") and commit `infra/backend.hcl` and `infra/bootstrap/backend.tf`. If you ran it before `ci.tf` existed, apply the bootstrap again: `cd infra/bootstrap && TF_CLI_ARGS_init= tofu init && tofu plan -out=plan.tfplan && tofu apply plan.tfplan`.
 2. Build the zip, export `NEON_API_KEY` and `TF_VAR_owner_email`, apply the main stack from your laptop, set the secrets, then apply again so the Lambda gets them (see the sections above and below).
-3. In GitHub, Settings, Environments: create `production` and limit its deployment branches to `main`. This limit is what keeps other branches away from the deploy role.
+3. In GitHub, Settings, Environments: create `production` and limit its deployment branches to `main`. This limit is what keeps other branches away from the deploy role. Also add yourself under Required reviewers and leave "Prevent self-review" off, so each job waits for your approval.
 4. Add the settings:
 
 | Kind               | Name                  | Value                                                                  |

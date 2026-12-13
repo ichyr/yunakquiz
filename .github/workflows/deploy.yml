@@ -1,12 +1,11 @@
 name: deploy
 
 # Migrate, then deploy, then smoke test (issue #98, docs/infra.md "Deploy pipeline").
+# Started by hand only: a merge to main deploys nothing.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
-# Overlapping merges queue up; a running deploy is never cancelled.
+# Overlapping runs queue up; a running deploy is never cancelled.
 concurrency:
   group: deploy
   cancel-in-progress: false
